@@ -45,6 +45,7 @@ func routeKey(listener, user, peer string) string {
 
 type usagePage struct {
 	clientSummary
+ Live usageLive
 	Groups map[string][]routeOption
 	Selected, Message, Login string
 	Proxy, NeedsAuth bool
@@ -70,6 +71,11 @@ func (m *customization) usageHome(w http.ResponseWriter, r *http.Request) {
 	if !found { http.Error(w,"ورودی پیدا نشد",404); return }
 	w.Header().Set("Content-Type","text/html; charset=utf-8")
 	user := ""
+	if policy.Enabled { user = usageIdentity(r,listener,policy) }
+	if r.Method == http.MethodGet && r.URL.Query().Get("live") == "1" {
+		respond(w,m.liveUsage(clientIP(r.RemoteAddr),listener,user,!policy.Enabled || user != ""))
+		return
+	}
 	message := ""
 	if r.Method == http.MethodPost {
 		r.Body = http.MaxBytesReader(w,r.Body,4096)
@@ -80,7 +86,7 @@ func (m *customization) usageHome(w http.ResponseWriter, r *http.Request) {
 				user = ""
 				message = "نام کاربری یا رمز پروکسی درست نیست."
 				w.WriteHeader(http.StatusUnauthorized)
-			}
+			} else { rememberUsage(w,r,user,listener,policy) }
 		}
 	}
 	page := usagePage{Login:"/login", Listeners:choices, Listener:listener, NeedsAuth:policy.Enabled, Message:message}
@@ -111,7 +117,7 @@ func (m *customization) renderUsage(peer,user string, req *http.Request, page us
 			if record := c.disk.Clients[ip]; record != nil { page.clientSummary = c.summary(record) }
 			if !page.NeedsAuth || user != "" { page.Selected = c.disk.Routes[key] }
 			c.mu.Unlock()
-			if req.Method == http.MethodPost && page.Message == "" {
+			if req.Method == http.MethodPost && req.PostFormValue("action") != "view" && page.Message == "" {
 				if err := req.ParseForm(); err != nil || len(req.PostForm["route"]) != 1 || !options[req.PostForm.Get("route")] {
 					page.Message = "انتخاب معتبر نیست؛ فهرست را دوباره بررسی کنید."
 				} else {
@@ -125,6 +131,8 @@ func (m *customization) renderUsage(peer,user string, req *http.Request, page us
 				}
 			}
 		}
+		page.Live = m.liveUsage(ip,page.Listener,user,!page.NeedsAuth || user != "")
+		page.Selected = page.Live.Route
 		if !options[page.Selected] {
 			page.Groups["مسیر قبلی"] = []routeOption{{page.Selected, "فعلاً در دسترس نیست · "+strings.TrimPrefix(page.Selected,"node:")}}
 		}

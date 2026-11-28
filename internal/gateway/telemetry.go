@@ -328,3 +328,36 @@ func (p *Pool) SpeedTest(ctx context.Context, id, endpoint string) error {
 	p.mu.Unlock()
 	return nil
 }
+
+type ClientExitView struct {
+	IP, Protocol, Region, Node string
+	LatencyMS int64
+	Count int
+}
+
+func (p *Pool) ClientExits(listener, user, ip string) []ClientExitView {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	out := []ClientExitView{}
+	indices := map[[2]string]int{}
+	for _, a := range p.connections {
+		host, _, err := net.SplitHostPort(a.Client)
+		if err != nil { continue }
+		addr, err := netip.ParseAddr(host)
+		if err != nil || addr.WithZone("").Unmap().String() != ip || a.Listener != listener || a.Username != user { continue }
+		key := [2]string{a.ProxyID,a.IP}
+		if i, ok := indices[key]; ok { out[i].Count++; continue }
+		view := ClientExitView{IP:a.IP,Protocol:a.Protocol,Node:a.ProxyID[:min(10,len(a.ProxyID))],Count:1}
+		if n := p.nodes[a.ProxyID]; n != nil {
+			view.Region = nodeRegion(n)
+			if n.ip.String() == a.IP { view.LatencyMS = n.latency.Milliseconds() }
+		}
+		indices[key] = len(out)
+		out = append(out,view)
+	}
+	sort.Slice(out,func(i,j int) bool {
+		if out[i].IP == out[j].IP { return out[i].Node < out[j].Node }
+		return out[i].IP < out[j].IP
+	})
+	return out
+}
