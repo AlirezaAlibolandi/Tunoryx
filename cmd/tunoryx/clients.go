@@ -60,6 +60,7 @@ type clientRecord struct {
 	Exits       map[string]clientExit     `json:"exits"`
 }
 type clientDisk struct {
+	Routes map[string]string `json:"personalRoutes,omitempty"`
 	Admission string                   `json:"admission"`
 	Groups    []clientGroup            `json:"groups"`
 	Clients   map[string]*clientRecord `json:"clients"`

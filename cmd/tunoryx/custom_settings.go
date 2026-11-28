@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -77,6 +78,7 @@ type sourcePolicy struct {
 func defaultSourcePolicy() sourcePolicy { return sourcePolicy{AutoRefresh: true, IntervalMinutes: 60} }
 
 type customConfig struct {
+	PresetsRemoved bool `json:"presetsRemoved"`
 	Version   int                      `json:"version"`
 	Profiles  []customProfile          `json:"profiles"`
 	Listeners []customListener         `json:"listeners"`
@@ -112,6 +114,14 @@ type customization struct {
 
 func defaultCustom(workers int) customConfig {
 	v := customConfig{Version: 1, Health: gateway.DefaultHealth(), Resources: gateway.DefaultResources(workers), Sources: map[string]sourcePolicy{}, Listeners: []customListener{}, Users: []customUser{}, Rules: []customRule{}}
+	v.Profiles = []customProfile{}
+	v.PresetsRemoved = true
+	return v
+}
+
+func removeLegacyPresets(v *customConfig) map[string]bool {
+	removed := map[string]bool{}
+	legacy := map[string]customProfile{}
 	for _, x := range []struct{ id, name, mode string }{{"balanced", "Browsing", gateway.RoutingBalanced}, {"telegram", "Telegram", gateway.RoutingSticky}, {"crawler", "Crawler", gateway.RoutingUnique}, {"fast", "High speed", gateway.RoutingFastest}, {"rotation", "Rotation", gateway.RoutingRotate}} {
 		p := gateway.DefaultPolicy()
 		p.Mode = x.mode
@@ -121,9 +131,28 @@ func defaultCustom(workers int) customConfig {
 		if x.mode == gateway.RoutingSticky {
 			p.IdleSeconds = 1800
 		}
-		v.Profiles = append(v.Profiles, customProfile{x.id, x.name, p})
+		legacy[x.id] = customProfile{x.id, x.name, p}
+		removed[x.id] = true
 	}
-	return v
+	v.Profiles = slices.DeleteFunc(v.Profiles, func(p customProfile) bool {
+		expected, exists := legacy[p.ID]
+		if exists && reflect.DeepEqual(p, expected) {
+			return true
+		}
+		delete(removed, p.ID)
+		return false
+	})
+	for i, user := range v.Users {
+		if removed[user.Profile] { v.Users[i].Profile = "" }
+	}
+	for i, listener := range v.Listeners {
+		if removed[listener.Profile] { v.Listeners[i].Profile = "" }
+	}
+	for i, rule := range v.Rules {
+		if removed[rule.Profile] { v.Rules[i].Profile = "" }
+	}
+	v.PresetsRemoved = true
+	return removed
 }
 func (v customConfig) profile(id string) (gateway.Policy, bool) {
 	for _, p := range v.Profiles {
@@ -185,7 +214,7 @@ func (m *customization) validate(v customConfig) error {
 	}
 	for _, l := range v.Listeners {
 		ip, e := netip.ParseAddr(l.Host)
-		if !validID(l.ID) || ids[l.ID] || strings.TrimSpace(l.Name) == "" || len(l.Name) > 120 || e != nil || !ip.Is4() || (!ip.IsLoopback() && !ip.IsPrivate() && !ip.IsUnspecified()) || l.Port < 1024 || l.Port > 65535 || ports[l.Port] || !slices.Contains([]string{"mixed", "http", "socks5"}, l.Protocol) || !profiles[l.Profile] || l.Profile == "" || l.MaxConnections < 1 || l.MaxConnections > 1024 || l.BandwidthMbps < 0 || l.BandwidthMbps > 10000 || (l.BandwidthMbps > 0 && l.BandwidthMbps < 0.1) {
+		if !validID(l.ID) || ids[l.ID] || strings.TrimSpace(l.Name) == "" || len(l.Name) > 120 || e != nil || !ip.Is4() || (!ip.IsLoopback() && !ip.IsPrivate() && !ip.IsUnspecified()) || l.Port < 1024 || l.Port > 65535 || ports[l.Port] || !slices.Contains([]string{"mixed", "http", "socks5"}, l.Protocol) || !profiles[l.Profile] || l.MaxConnections < 1 || l.MaxConnections > 1024 || l.BandwidthMbps < 0 || l.BandwidthMbps > 10000 || (l.BandwidthMbps > 0 && l.BandwidthMbps < 0.1) {
 			return errors.New("invalid listener (port, bind, authentication or profile)")
 		}
 		if l.Auth && len(l.Users) == 0 {
@@ -200,7 +229,7 @@ func (m *customization) validate(v customConfig) error {
 		ports[l.Port] = true
 	}
 	for _, r := range v.Rules {
-		if len(r.Name) > 120 || r.Name == "" || len(r.Value) > 253 || (!profiles[r.Profile] && r.Profile != "reject") || r.Profile == "" || (r.Listener != "" && !ids[r.Listener]) {
+		if len(r.Name) > 120 || r.Name == "" || len(r.Value) > 253 || (!profiles[r.Profile] && r.Profile != "reject") || (r.Listener != "" && !ids[r.Listener]) {
 			return errors.New("invalid routing rule")
 		}
 		switch r.Type {
@@ -257,6 +286,7 @@ func newCustomization(ctx context.Context, dir string, p *gateway.Pool, s *sourc
 		return nil, e
 	}
 	v := defaultCustom(workers)
+	v.PresetsRemoved = false
 	b, e := os.ReadFile(m.file)
 	if e == nil {
 		if e = json.Unmarshal(b, &v); e != nil {
@@ -264,6 +294,24 @@ func newCustomization(ctx context.Context, dir string, p *gateway.Pool, s *sourc
 		}
 	} else if !os.IsNotExist(e) {
 		return nil, e
+	}
+	if !v.PresetsRemoved {
+		removed := removeLegacyPresets(&v)
+		if e = m.validate(v); e != nil { return nil, e }
+		for _, record := range m.clients.disk.Clients {
+			if removed[record.Policy.Profile] {
+				record.Policy.Profile = ""
+				m.clients.revision++
+			}
+		}
+		for i, group := range m.clients.disk.Groups {
+			if removed[group.Profile] {
+				m.clients.disk.Groups[i].Profile = ""
+				m.clients.revision++
+			}
+		}
+		if e = m.clients.flush(); e != nil { return nil, e }
+		if e = m.save(v); e != nil { return nil, e }
 	}
 	if e = m.validate(v); e != nil {
 		return nil, e
@@ -387,7 +435,7 @@ func (m *customization) server(addr string) gateway.Server {
 					auth.Users[u.Username] = u.Password
 				}
 			}
-			return gateway.Server{Dial: m.pool.Connect, Protocol: l.Protocol, PrivateClientsOnly: true, Wrap: func(ctx context.Context, c net.Conn, user string) net.Conn {
+			return gateway.Server{ClientPage: m.personalHandler(l.ID), Dial: m.pool.Connect, Protocol: l.Protocol, PrivateClientsOnly: true, Wrap: func(ctx context.Context, c net.Conn, user string) net.Conn {
 				return wrapClient(ctx, m.wrapTraffic(v, l, ctx, c, user))
 			}, Auth: func() gateway.ProxyAuth { return auth }, Prepare: func(ctx context.Context, user, target string) (context.Context, func(), error) {
 				return m.prepare(v, l.ID, l.Profile, l.MaxConnections, user, target, ctx)
@@ -397,7 +445,7 @@ func (m *customization) server(addr string) gateway.Server {
 	return gateway.Server{Protocol: "disabled"}
 }
 func (m *customization) primaryServer() gateway.Server {
-	return gateway.Server{Dial: m.pool.Connect, Auth: m.auth.snapshot, Wrap: func(ctx context.Context, c net.Conn, user string) net.Conn { return wrapClient(ctx, c) }, Prepare: func(ctx context.Context, user, target string) (context.Context, func(), error) {
+	return gateway.Server{ClientPage: m.personalHandler("primary"), Dial: m.pool.Connect, Auth: m.auth.snapshot, Wrap: func(ctx context.Context, c net.Conn, user string) net.Conn { return wrapClient(ctx, c) }, Prepare: func(ctx context.Context, user, target string) (context.Context, func(), error) {
 		return m.prepare(m.current.Load(), "primary", "", 1024, user, target, ctx)
 	}}
 }
@@ -494,6 +542,11 @@ func (m *customization) prepare(v *customConfig, listener, profile string, limit
 	if e != nil {
 		return ctx, nil, e
 	}
+	if m.clients != nil {
+		m.clients.mu.Lock()
+		p.PersonalRoute = m.clients.disk.Routes[routeKey(listener, user, gateway.ClientAddress(ctx))]
+		m.clients.mu.Unlock()
+	}
 	key := "listener:" + listener
 	ukey := "user:" + user
 	ulimit := 0
@@ -553,6 +606,8 @@ func redacted(v *customConfig) customConfig {
 	return out
 }
 func (m *customization) routes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/customization/personal-route", m.adminPersonalRoute)
+	mux.HandleFunc("PUT /api/customization/personal-route", m.adminPersonalRoute)
 	mux.HandleFunc("GET /api/customization", func(w http.ResponseWriter, r *http.Request) { respond(w, redacted(m.current.Load())) })
 	update := func(w http.ResponseWriter, r *http.Request) {
 		var v customConfig
@@ -588,6 +643,7 @@ func (m *customization) routes(mux *http.ServeMux) {
 			respond(w, map[string]bool{"valid": true})
 			return
 		}
+		v.PresetsRemoved = true
 		v.Version++
 		if e := m.apply(v, true); e != nil {
 			http.Error(w, e.Error(), 409)

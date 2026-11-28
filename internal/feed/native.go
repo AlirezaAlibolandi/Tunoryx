@@ -16,7 +16,10 @@ func Native(raw json.RawMessage) (Node, error) {
 	if json.Unmarshal(m["type"], &n.Type) != nil || json.Unmarshal(m["server"], &n.Host) != nil || n.Host == "" || json.Unmarshal(m["server_port"], &n.Port) != nil || n.Port == 0 {
 		return n, bad
 	}
-	common := map[string]string{"http": "username password tls", "socks": "username password version", "vless": "uuid flow packet_encoding tls transport", "vmess": "uuid security alter_id global_padding authenticated_length tls transport", "trojan": "password tls transport", "shadowsocks": "method password", "hysteria": "up_mbps down_mbps auth auth_str tls", "hysteria2": "password up_mbps down_mbps tls", "tuic": "uuid password congestion_control zero_rtt_handshake tls"}
+	var tag string
+ _ = json.Unmarshal(m["tag"], &tag)
+ n.Country = FlagCountry(tag)
+ common := map[string]string{"http": "username password tls", "socks": "username password version", "vless": "uuid flow packet_encoding tls transport", "vmess": "uuid security alter_id global_padding authenticated_length tls transport", "trojan": "password tls transport", "shadowsocks": "method password", "hysteria": "up_mbps down_mbps auth auth_str tls", "hysteria2": "password up_mbps down_mbps tls", "tuic": "uuid password congestion_control zero_rtt_handshake tls"}
 	allowed, ok := common[n.Type]
 	if !ok {
 		return n, bad

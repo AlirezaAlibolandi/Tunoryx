@@ -10,7 +10,7 @@ import (
 func TestDashboardAssets(t *testing.T) {
 	mux := http.NewServeMux()
 	dashboardRoutes(mux)
-	for path, needle := range map[string]string{"/": "Live Connections", "/login": "Sign in", "/assets/style.css": "--mint", "/assets/app.js": "EventSource", "/assets/clients.js": "clientsPage", "/assets/login.js": "/api/login", "/assets/help.js": "TUNORYX / QUICK GUIDE", "/assets/i18n.js": "TunoryxI18n", "/assets/i18n-fa.js": "TunoryxPersian"} {
+	for path, needle := range map[string]string{"/admin": "Live Connections", "/login": "Sign in", "/assets/style.css": "--mint", "/assets/app.js": "EventSource", "/assets/clients.js": "clientsPage", "/assets/login.js": "/api/login", "/assets/help.js": "TUNORYX / QUICK GUIDE", "/assets/i18n.js": "TunoryxI18n", "/assets/i18n-fa.js": "TunoryxPersian"} {
 		w := httptest.NewRecorder()
 		mux.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
 		if w.Code != 200 || !strings.Contains(w.Body.String(), needle) {

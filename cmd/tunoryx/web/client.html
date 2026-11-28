@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="fa" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>مصرف من · Tunoryx</title>
+{{if .Proxy}}<style>{{portalCSS}}</style>{{else}}<link rel="stylesheet" href="/assets/client.css"><script defer src="/assets/client-route.js"></script>{{end}}</head><body>
+<header><div class="bar"><strong dir="ltr">Tunoryx</strong>{{if .Login}}<a class="login" href="{{.Login}}">ورود</a>{{end}}</div></header>
+<main><div class="heading"><div><h1>مصرف من</h1><span>دستگاه <bdi>{{.IP}}</bdi></span></div><a class="refresh" aria-label="تازه‌سازی آمار" title="تازه‌سازی آمار" href="{{if .Proxy}}/{{else}}/?listener={{.Listener}}{{end}}"><svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 7v5h-5"/><path d="M19.5 11a7.5 7.5 0 1 0-1.8 6.2"/></svg></a></div>
+<div class="layout"><section class="usage"><h2>مصرف امروز</h2><strong class="amount" dir="ltr">{{volume (total .Today)}}</strong>
+{{if not .TotalBytes}}<p>هنوز ترافیکی برای این آدرس ثبت نشده است.</p>{{end}}
+<div class="period"><div>این ماه<b dir="ltr">{{volume (total .Month)}}</b></div><div>از ابتدا<b dir="ltr">{{volume .TotalBytes}}</b></div></div></section>
+<section class="details"><h2>جزئیات اتصال</h2><dl><div><dt>دانلود کل</dt><dd>{{volume .Downloaded}}</dd></div><div><dt>آپلود کل</dt><dd>{{volume .Uploaded}}</dd></div><div><dt>اتصال‌های فعال</dt><dd>{{.Active}}</dd></div></dl></section></div>
+<section class="routing"><h2>انتخاب مسیر اتصال</h2><p>مشخص کنید تونوریکس برای اتصال‌های جدید شما از کدام پروکسی استفاده کند. اتصال‌های باز با مسیر قبلی ادامه می‌یابند.</p>
+{{if gt (len .Listeners) 1}}<form method="get" action="/"><label for="listener">ورودی مورد استفادهٔ دستگاه</label><div class="row"><select id="listener" name="listener">{{range .Listeners}}<option value="{{.Value}}" {{if eq .Value $.Listener}}selected{{end}}>{{.Label}}</option>{{end}}</select><button>نمایش ورودی</button></div></form>{{end}}
+<form method="post" action="{{if .Proxy}}/{{else}}/?listener={{.Listener}}{{end}}">
+<fieldset id="methods" hidden><legend>روش انتخاب پروکسی</legend><div class="methods">
+<label><input type="radio" name="method" value="auto"><span>خودکار<small>تونوریکس مسیر سالم را انتخاب کند</small></span></label>
+<label><input type="radio" name="method" value="region"><span>کشور<small>از مسیرهای یک کشور استفاده کن</small></span></label>
+<label><input type="radio" name="method" value="proto"><span>پروتکل<small>نوع اتصال را مشخص کن</small></span></label>
+<label><input type="radio" name="method" value="node"><span>کانفیگ مشخص<small>همیشه از یک پروکسی استفاده کن</small></span></label>
+</div></fieldset><div id="route-choice"><label for="route">مسیر دلخواه</label><select id="route" name="route"><option value="">انتخاب خودکار</option>{{range $group,$items := .Groups}}<optgroup label="{{$group}}">{{range $items}}<option value="{{.Value}}" {{if eq .Value $.Selected}}selected{{end}}>{{.Label}}</option>{{end}}</optgroup>{{end}}</select></div>
+{{if not .Groups}}<small>در حال حاضر مسیر سالمی برای انتخاب دستی موجود نیست.</small>{{end}}
+{{if .NeedsAuth}}<p>برای ذخیره، مشخصات حساب پروکسی این ورودی را وارد کنید.</p><div class="fields"><label>نام کاربری پروکسی<input name="username" required dir="ltr" autocomplete="username"></label><label>رمز پروکسی<input type="password" name="password" required dir="ltr" autocomplete="current-password"></label></div>{{end}}
+<button class="save">ذخیرهٔ مسیر</button>{{if .Message}}<p role="status">{{.Message}}</p>{{end}}</form></section>
+<footer>مبنای محاسبهٔ روز و ماه، ساعت جهانی (UTC) است.</footer></main></body></html>

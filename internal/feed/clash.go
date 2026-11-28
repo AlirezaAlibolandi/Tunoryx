@@ -21,7 +21,9 @@ func Clash(text string) ([]Node, int, error) {
 		if e != nil {
 			bad++
 		} else {
-			nodes = append(nodes, n)
+			name, _ := m["name"].(string)
+ n.Country = FlagCountry(name)
+ nodes = append(nodes, n)
 		}
 	}
 	return nodes, bad, nil

@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+ "net/url"
 	"runtime"
 	"strings"
 	"sync"
@@ -149,6 +150,11 @@ func (p *Pool) ImportFiltered(text string, ids map[string]bool, limit int, proto
 				continue
 			}
 			n, e := feed.Parse(line)
+			if _, fragment, ok := strings.Cut(line, "#"); ok {
+				if name, err := url.PathUnescape(fragment); err == nil && feed.FlagCountry(name) != "" {
+					n.Country = feed.FlagCountry(name)
+				}
+			}
 			if e != nil {
 				bad++
 			} else {

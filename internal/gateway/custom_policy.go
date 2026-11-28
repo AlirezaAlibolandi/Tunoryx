@@ -15,6 +15,7 @@ import (
 )
 
 type Policy struct {
+	PersonalRoute string `json:"-"`
 	Mode          string          `json:"mode"`
 	MaxPerIP      int             `json:"maxPerIP"`
 	IdleSeconds   int             `json:"idleSeconds"`
@@ -117,6 +118,9 @@ func (f SourceFilter) matches(n *entry, id string) bool {
 	return true
 }
 func (v Policy) eligible(n *entry, id string) bool {
+	if route := v.PersonalRoute; route != "" && route != "node:"+id && route != "proto:"+n.node.Type && route != "region:"+nodeRegion(n) {
+		return false
+	}
 	if v.SourceFilters != nil {
 		ok := false
 		for _, f := range v.SourceFilters {
@@ -356,4 +360,18 @@ func WithConnectionIdentity(ctx context.Context, listener, username string) cont
 	v.Listener = listener
 	v.Username = username
 	return context.WithValue(ctx, connectionKey{}, v)
+}
+
+func nodeRegion(n *entry) string {
+ if n.node.Country != "" { return n.node.Country }
+ host := n.node.Host
+	host = strings.TrimSuffix(strings.ToLower(host), ".")
+	index := strings.LastIndexByte(host, '.')
+	if index >= 0 {
+		code := host[index+1:]
+		if len(code) == 2 && code[0] >= 'a' && code[0] <= 'z' && code[1] >= 'a' && code[1] <= 'z' {
+			return strings.ToUpper(code)
+		}
+	}
+	return "unknown"
 }

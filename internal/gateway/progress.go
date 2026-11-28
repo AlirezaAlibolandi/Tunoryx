@@ -7,6 +7,7 @@ import (
 )
 
 type Result struct {
+ Region string
 	Restored                                                                   bool
 	RealSuccessRate                                                            float64
 	RealSamples                                                                int
@@ -39,7 +40,8 @@ func (p *Pool) status(n *entry) string {
 func (p *Pool) resultLocked(id string, n *entry, live map[string]Result) Result {
 	r := live[id]
 	r.ID = id
-	r.Protocol = n.node.Type
+	r.Region = nodeRegion(n)
+ r.Protocol = n.node.Type
 	r.Status = p.status(n)
 	r.Suspect = n.suspect
 	r.Restored = !n.restoredUntil.IsZero() && p.freshLocked(n)
@@ -138,7 +140,7 @@ func (p *Pool) ProxyPage(ids []string, q, state, ip string, offset, limit int) (
 		sort.Strings(ids)
 	}
 	live := p.liveLocked()
-	out := make([]Result, 0, limit)
+	out := make([]Result, 0, min(limit, len(ids)))
 	total := 0
 	q = strings.ToLower(q)
 	for _, id := range ids {

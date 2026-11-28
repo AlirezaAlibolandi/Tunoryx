@@ -250,6 +250,8 @@ func run() error {
 		mux.HandleFunc(pattern, p.LeaseAPI)
 	}
 	dashboardRoutes(mux)
+	mux.HandleFunc("GET /{$}", custom.usageHome)
+	mux.HandleFunc("POST /{$}", custom.usageHome)
 	telemetryRoutes(mux, p, c.Speed)
 	mux.HandleFunc("GET /api/status", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

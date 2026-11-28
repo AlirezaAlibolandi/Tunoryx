@@ -12,6 +12,7 @@ import (
 )
 
 type Node struct {
+ Country string `json:"country,omitempty"`
 	Reality                                                     bool
 	PublicKey, ShortID, Fingerprint                             string
 	Options                                                     string
@@ -21,7 +22,7 @@ type Node struct {
 	TLS                                                         bool
 }
 
-func (n Node) Key() string { b, _ := json.Marshal(n); return fmt.Sprintf("%x", sha256.Sum256(b)) }
+func (n Node) Key() string { n.Country = ""; b, _ := json.Marshal(n); return fmt.Sprintf("%x", sha256.Sum256(b)) }
 func Decode(s string) (string, bool) {
 	for _, enc := range []*base64.Encoding{base64.StdEncoding, base64.RawStdEncoding, base64.URLEncoding, base64.RawURLEncoding} {
 		if b, e := enc.DecodeString(s); e == nil {
@@ -105,6 +106,10 @@ func Parse(s string) (Node, error) {
 				n.Service = v[0]
 			case "flow":
 				n.Flow = v[0]
+			case "headerType":
+				if n.Type != "vless" || v[0] != "none" || (q.Get("type") != "" && q.Get("type") != "tcp") {
+					return n, bad
+				}
 			case "encryption":
 				if n.Type != "vless" || v[0] != "none" {
 					return n, bad
@@ -139,4 +144,15 @@ func Parse(s string) (Node, error) {
 		n.SNI = n.Host
 	}
 	return n, nil
+}
+
+func FlagCountry(label string) string {
+	var previous rune
+	for _, current := range label {
+		if previous >= '🇦' && previous <= '🇿' && current >= '🇦' && current <= '🇿' {
+			return string([]rune{'A' + previous - '🇦', 'A' + current - '🇦'})
+		}
+		previous = current
+	}
+	return ""
 }

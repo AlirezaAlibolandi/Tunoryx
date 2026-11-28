@@ -51,3 +51,7 @@ func (s Server) authPolicy() ProxyAuth {
 	}
 	return ProxyAuth{Enabled: true, Username: "tunoryx", Password: s.Token}
 }
+
+func (a ProxyAuth) Authenticate(user, password string) bool {
+	return a.valid(user, password)
+}

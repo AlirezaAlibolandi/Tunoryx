@@ -104,11 +104,13 @@ func (m *customization) historyRoutes(mux *http.ServeMux) {
 				http.NotFound(w, r)
 				return
 			}
+			v.PresetsRemoved = false
 			if json.Unmarshal(b, &v) != nil {
 				http.Error(w, "invalid revision file", 500)
 				return
 			}
 		}
+		if !v.PresetsRemoved { removeLegacyPresets(&v) }
 		v.Version = old.Version + 1
 		if e := m.validate(v); e != nil {
 			http.Error(w, e.Error(), 400)

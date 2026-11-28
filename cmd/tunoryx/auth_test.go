@@ -53,7 +53,7 @@ func TestFirstRunLifecycle(t *testing.T) {
 	if w := request("GET", "/api/auth/status", "", nil, false, false, false); w.Code != 200 || !strings.Contains(w.Body.String(), `"setupRequired":true`) || strings.Contains(w.Body.String(), a.setupCode) {
 		t.Fatal(w.Code, w.Body.String())
 	}
-	if w := request("GET", "/", "", nil, false, false, false); w.Code != 303 {
+	if w := request("GET", "/admin", "", nil, false, false, false); w.Code != 303 {
 		t.Fatal(w.Code)
 	}
 	if w := request("GET", "/api/status", "", nil, false, true, false); w.Code != 401 {

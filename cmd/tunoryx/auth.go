@@ -237,7 +237,11 @@ func (a *auth) wrap(next http.Handler, addr string) http.Handler {
 			http.Error(w, "origin denied", 403)
 			return
 		}
-		if r.Method == "GET" && (r.URL.Path == "/login" || r.URL.Path == "/assets/login.js" || r.URL.Path == "/assets/help.js" || r.URL.Path == "/assets/i18n.js" || r.URL.Path == "/assets/i18n-fa.js" || r.URL.Path == "/assets/style.css" || r.URL.Path == "/assets/logo.png" || r.URL.Path == "/assets/brand-banner.png" || r.URL.Path == "/assets/vazirmatn.woff2" || r.URL.Path == "/assets/vazirmatn-OFL.txt") {
+		if r.Method == "POST" && r.URL.Path == "/" && origin == scheme+"://"+r.Host {
+			next.ServeHTTP(w,r)
+			return
+		}
+		if r.Method == "GET" && (r.URL.Path == "/" || r.URL.Path == "/assets/client-route.js" || r.URL.Path == "/assets/client.css" || r.URL.Path == "/login" || r.URL.Path == "/assets/login.js" || r.URL.Path == "/assets/help.js" || r.URL.Path == "/assets/i18n.js" || r.URL.Path == "/assets/i18n-fa.js" || r.URL.Path == "/assets/style.css" || r.URL.Path == "/assets/logo.png" || r.URL.Path == "/assets/brand-banner.png" || r.URL.Path == "/assets/vazirmatn.woff2" || r.URL.Path == "/assets/vazirmatn-OFL.txt") {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -272,7 +276,7 @@ func (a *auth) wrap(next http.Handler, addr string) http.Handler {
 		}
 		id, expiry := a.session(r)
 		if id == "" {
-			if r.URL.Path == "/" && r.Method == "GET" {
+			if r.URL.Path == "/admin" && r.Method == "GET" {
 				http.Redirect(w, r, "/login", 303)
 			} else {
 				http.Error(w, "authentication required", 401)

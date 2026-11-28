@@ -72,7 +72,7 @@ func TestCustomizationRevisionAndListenerLifecycle(t *testing.T) {
 	v := redacted(m.current.Load())
 	port := freePort(t)
 	v.Users = append(v.Users, customUser{Username: "worker", Password: "new-secret", Enabled: true, MaxConnections: 2})
-	v.Listeners = append(v.Listeners, customListener{ID: "one", Name: "Test", Host: "127.0.0.1", Port: port, Protocol: "mixed", Profile: "telegram", Enabled: true, Auth: true, Users: []string{"worker"}, MaxConnections: 8})
+	v.Listeners = append(v.Listeners, customListener{ID: "one", Name: "Test", Host: "127.0.0.1", Port: port, Protocol: "mixed", Enabled: true, Auth: true, Users: []string{"worker"}, MaxConnections: 8})
 	w := configRequest(t, mux, "PUT", "/api/customization", v)
 	if w.Code != 200 || strings.Contains(w.Body.String(), "new-secret") {
 		t.Fatal(w.Code, w.Body.String())
@@ -121,7 +121,7 @@ func TestCustomizationOccupiedPortDoesNotApply(t *testing.T) {
 	}
 	defer l.Close()
 	v := redacted(m.current.Load())
-	v.Listeners = []customListener{{ID: "one", Name: "Occupied", Host: "127.0.0.1", Port: l.Addr().(*net.TCPAddr).Port, Protocol: "mixed", Profile: "telegram", Enabled: true, MaxConnections: 8}}
+	v.Listeners = []customListener{{ID: "one", Name: "Occupied", Host: "127.0.0.1", Port: l.Addr().(*net.TCPAddr).Port, Protocol: "mixed", Enabled: true, MaxConnections: 8}}
 	w := configRequest(t, mux, "PUT", "/api/customization", v)
 	if w.Code != 409 || m.current.Load().Version != 1 || len(m.current.Load().Listeners) != 0 {
 		t.Fatal(w.Code, w.Body.String())
@@ -135,6 +135,9 @@ func TestCustomizationOccupiedPortDoesNotApply(t *testing.T) {
 func TestCustomRuleOrdering(t *testing.T) {
 	m := testCustomization(t)
 	v := defaultCustom(4)
+	policy := gateway.DefaultPolicy()
+	policy.Mode = gateway.RoutingSticky
+	v.Profiles = append(v.Profiles, customProfile{"telegram", "Test", policy})
 	v.Rules = []customRule{{Name: "Exact", Type: "domain", Value: "a.example.com", Profile: "reject", Enabled: true}, {Name: "Suffix", Type: "suffix", Value: "example.com", Profile: "telegram", Enabled: true}}
 	_, rule, e := m.decision(&v, "primary", "", "", "a.example.com:443", "")
 	if e == nil || rule != "Exact" {

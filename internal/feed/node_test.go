@@ -14,3 +14,20 @@ func TestLinks(t *testing.T) {
 		}
 	}
 }
+
+func TestVLESSRealityTCPHeaderNone(t *testing.T) {
+	const base = "vless://00000000-0000-4000-8000-000000000001@example.org:111?encryption=none&security=reality&type=tcp&flow=xtls-rprx-vision&sni=example.net&fp=firefox&pbk=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&sid=0102030405060708"
+	expected, err := Parse(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	node, err := Parse(base + "&headerType=none#%F0%9F%87%A9%F0%9F%87%AA%20Germany")
+	if err != nil || node != expected || !node.Reality || node.Transport != "" || node.Fingerprint != "firefox" {
+		t.Fatal(node, err)
+	}
+	for _, suffix := range []string{"&headerType=http", "&headerType=none&headerType=none"} {
+		if _, err := Parse(base + suffix); err == nil {
+			t.Fatalf("unexpectedly accepted %s", suffix)
+		}
+	}
+}

@@ -34,6 +34,7 @@ func vmessLink(s string) (Node, error) {
 		}
 		v[k] = value
 	}
+ n.Country = FlagCountry(v["ps"])
 	port, e := strconv.ParseUint(v["port"], 10, 16)
 	if e != nil || port == 0 || v["id"] == "" || v["add"] == "" || (v["type"] != "" && v["type"] != "none") {
 		return n, bad

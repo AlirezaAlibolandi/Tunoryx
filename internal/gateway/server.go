@@ -18,6 +18,7 @@ import (
 
 type Dial func(context.Context, string) (net.Conn, func(), error)
 type Server struct {
+	ClientPage         func(string, string, *http.Request) []byte
 	Wrap               func(context.Context, net.Conn, string) net.Conn
 	Dial               Dial
 	Token              string
@@ -142,6 +143,34 @@ func (s Server) handle(ctx context.Context, c net.Conn) {
 			}
 			target = net.JoinHostPort(req.URL.Hostname(), port)
 		}
+	}
+	if s.ClientPage != nil && strings.EqualFold(target, "my.tunoryx.invalid:80") {
+		if isSocks || req.Method == "CONNECT" {
+			if isSocks {
+				c.Write([]byte{5, 0, 0, 1, 0, 0, 0, 0, 0, 0})
+			} else {
+				io.WriteString(c, "HTTP/1.1 200 Connection Established\r\n\r\n")
+			}
+			req, e = http.ReadRequest(r)
+			if e != nil {
+				return
+			}
+		}
+		if (!strings.EqualFold(req.Host, "my.tunoryx.invalid") && !strings.EqualFold(req.Host, "my.tunoryx.invalid:80")) || (req.Method != http.MethodGet && req.Method != http.MethodPost) || req.URL.Path != "/" {
+			io.WriteString(c, "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+			return
+		}
+		if req.Method == http.MethodPost {
+			origin := req.Header.Get("Origin")
+			if (origin != "http://my.tunoryx.invalid" && origin != "http://my.tunoryx.invalid:80") || req.ContentLength < 0 || req.ContentLength > 1024 {
+				io.WriteString(c, "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+				return
+			}
+		}
+		body := s.ClientPage(c.RemoteAddr().String(), user, req.WithContext(context.WithValue(ctx, http.LocalAddrContextKey, c.LocalAddr())))
+		fmt.Fprintf(c, "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\nContent-Length: %d\r\n\r\n", len(body))
+		c.Write(body)
+		return
 	}
 	if id := policy.leaseID(user); id != "" {
 		ctx = context.WithValue(ctx, leaseKey{}, id)

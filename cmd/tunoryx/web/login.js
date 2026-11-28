@@ -45,7 +45,7 @@ form.addEventListener('submit',async e=>{
         const body={Username:username.value,Password:password.value};
         if(setup)body.Code=code.value.trim();
         const response=await fetch(setup?'/api/setup':'/api/login',{method:'POST',headers:{'Content-Type':'application/json','X-Tunoryx-Request':'1'},body:JSON.stringify(body)});
-        if(response.ok){location.replace('/');return;}
+        if(response.ok){location.replace('/admin');return;}
         if(response.status===409){await loadAccountStatus();return;}
         message.textContent=response.status===429?'Too many attempts or sessions. Try again later.':setup?(response.status===401?'Invalid setup code. Read the current code on the server.':response.status===400?'Check the username and password requirements.':'Unable to save the administrator account.'):'Sign in failed. Check your credentials.';
     }catch{message.textContent='Unable to reach the service.';}finally{submit.disabled=false;}
