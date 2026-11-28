@@ -1,0 +1,11 @@
+data/
+bin/
+dist/
+
+/tunoryx
+/tunoryx.exe
+/cmd/tunoryx/web/vazirmatn.woff2
+/cmd/tunoryx/web/vazirmatn-OFL.txt
+
+.env
+.env.*

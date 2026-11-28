@@ -1,0 +1,25 @@
+name: Embedded engine
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  engine:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/install-font.ps1
+      - if: runner.os != 'Windows'
+        run: sh scripts/install-font.sh
+      - run: go mod verify
+      - run: go vet ./...
+      - run: go test -tags with_utls -race -count=1 -v ./...
+      - run: go build -tags with_utls ./cmd/tunoryx

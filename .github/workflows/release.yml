@@ -1,0 +1,29 @@
+name: Release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  packages:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: sh scripts/install-font.sh
+      - run: go test -tags with_utls -race ./...
+      - run: sh scripts/build.sh --all
+      - name: Package ZIP archives
+        run: |
+          set -eu
+          for target in windows-amd64 linux-amd64 linux-arm64 darwin-amd64 darwin-arm64; do
+            dir="dist/$target"
+            cp -r configs README.md README.fa.md example.env assets licenses "$dir/"
+            cp cmd/tunoryx/web/vazirmatn-OFL.txt "$dir/licenses/"
+            (cd "$dir" && zip -q -r "../../tunoryx-$target.zip" .)
+          done
+      - run: gh release create "$GITHUB_REF_NAME" tunoryx-*.zip --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}

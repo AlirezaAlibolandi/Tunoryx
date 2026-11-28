@@ -1,0 +1,8 @@
+mixed_host: 127.0.0.1
+mixed_port: 7890
+dashboard_host: 127.0.0.1
+dashboard_port: 9090
+max_checkers: 16
+exit_probe: https://api.ipify.org
+data_dir: data
+speed_probe: https://speed.cloudflare.com/__down?bytes=262144

@@ -1,0 +1,18 @@
+services:
+  tunoryx:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    environment:
+      DASHBOARD_HOST: "${DASHBOARD_HOST:-127.0.0.1}"
+      DASHBOARD_PORT: "${DASHBOARD_PORT:-9090}"
+    network_mode: host
+    restart: unless-stopped
+    stop_grace_period: 30s
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - tunoryx-data:/app/data
+      - ./configs:/app/configs:ro
+volumes:
+  tunoryx-data:

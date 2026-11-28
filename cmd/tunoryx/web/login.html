@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sign in · Tunoryx</title>
+<link rel="icon" href="/assets/logo.png">
+<link rel="stylesheet" href="/assets/style.css">
+<script defer src="/assets/i18n-fa.js"></script>
+<script defer src="/assets/i18n.js"></script>
+<script defer src="/assets/help.js"></script>
+<script defer src="/assets/login.js"></script>
+</head>
+<body class="login">
+<main class="login-panel">
+<label class="language-control"><span>Language</span><select data-language-picker aria-label="Language"><option value="en" lang="en">English</option><option value="fa" lang="fa">فارسی</option></select></label>
+<div class="auth-brand" dir="ltr" data-no-i18n><img src="/assets/brand-banner.png" width="1080" height="360" alt="Tunoryx — Adaptive Proxy Engine"></div>
+<h1 id="auth-heading">Welcome to Tunoryx</h1>
+<p class="muted" id="auth-description">Checking account status…</p>
+<form id="login" hidden>
+<label for="username">Dashboard username</label>
+<input id="username" dir="ltr" autocomplete="username" required maxlength="64" title="Letters, numbers, dots, underscores and hyphens.">
+<label for="password">Dashboard password</label>
+<input id="password" type="password" autocomplete="current-password" required maxlength="256">
+<div id="setup-fields" hidden>
+<p class="muted small">Use at least 6 characters for your password.</p>
+<label for="confirmation">Confirm password</label>
+<input id="confirmation" type="password" autocomplete="new-password" maxlength="256" disabled>
+<div class="setup-code-block">
+<label for="setup-code">Setup code</label>
+<input id="setup-code" type="password" dir="ltr" autocomplete="off" spellcheck="false" maxlength="48" disabled>
+<p class="small muted">Read the one-time code on the server:</p>
+<code dir="ltr">data/setup-code</code>
+<details><summary>Using Docker?</summary><code dir="ltr">docker compose exec tunoryx cat /app/data/setup-code</code></details>
+</div>
+</div>
+<button type="submit" class="primary wide" id="auth-submit">Sign in</button>
+<p id="error" class="error" role="status"></p>
+</form>
+<p id="login-note" class="muted small" hidden>Proxy credentials are managed separately.</p>
+<button id="auth-retry" type="button" hidden>Try again</button>
+</main>
+</body>
+</html>
