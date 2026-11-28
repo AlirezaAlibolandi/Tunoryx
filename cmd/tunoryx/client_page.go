@@ -120,7 +120,7 @@ func (m *customization) renderUsage(peer,user string, req *http.Request, page us
 						page.Message = "ذخیرهٔ انتخاب انجام نشد."
 					} else {
 						page.Selected = value
-						page.Message = "مسیر برای اتصال‌های جدید ذخیره شد."
+						page.Message = "مسیر انتخابی اعمال شد."
 					}
 				}
 			}
@@ -165,6 +165,9 @@ func (c *clientManager) saveRoute(key, value string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	old, exists := c.disk.Routes[key]
+	if old == value {
+		return nil
+	}
 	if c.disk.Routes == nil {
 		c.disk.Routes = map[string]string{}
 	}
@@ -181,6 +184,13 @@ func (c *clientManager) saveRoute(key, value string) error {
 			delete(c.disk.Routes, key)
 		}
 		return err
+	}
+	for _, runtime := range c.runtime {
+		for session := range runtime.sessions {
+			if session.routeKey == key {
+				session.cancel()
+			}
+		}
 	}
 	return nil
 }

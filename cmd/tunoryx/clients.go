@@ -66,6 +66,7 @@ type clientDisk struct {
 	Clients   map[string]*clientRecord `json:"clients"`
 }
 type clientSession struct {
+	routeKey string
 	manager     *clientManager
 	ip, exit    string
 	ctx         context.Context

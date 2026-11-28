@@ -542,9 +542,10 @@ func (m *customization) prepare(v *customConfig, listener, profile string, limit
 	if e != nil {
 		return ctx, nil, e
 	}
-	if m.clients != nil {
+	if session != nil {
 		m.clients.mu.Lock()
-		p.PersonalRoute = m.clients.disk.Routes[routeKey(listener, user, gateway.ClientAddress(ctx))]
+		session.routeKey = routeKey(listener, user, gateway.ClientAddress(ctx))
+		p.PersonalRoute = m.clients.disk.Routes[session.routeKey]
 		m.clients.mu.Unlock()
 	}
 	key := "listener:" + listener

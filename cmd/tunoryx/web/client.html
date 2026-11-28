@@ -7,7 +7,7 @@
 {{if not .TotalBytes}}<p>هنوز ترافیکی برای این آدرس ثبت نشده است.</p>{{end}}
 <div class="period"><div>این ماه<b dir="ltr">{{volume (total .Month)}}</b></div><div>از ابتدا<b dir="ltr">{{volume .TotalBytes}}</b></div></div></section>
 <section class="details"><h2>جزئیات اتصال</h2><dl><div><dt>دانلود کل</dt><dd>{{volume .Downloaded}}</dd></div><div><dt>آپلود کل</dt><dd>{{volume .Uploaded}}</dd></div><div><dt>اتصال‌های فعال</dt><dd>{{.Active}}</dd></div></dl></section></div>
-<section class="routing"><h2>انتخاب مسیر اتصال</h2><p>مشخص کنید تونوریکس برای اتصال‌های جدید شما از کدام پروکسی استفاده کند. اتصال‌های باز با مسیر قبلی ادامه می‌یابند.</p>
+<section class="routing"><h2>انتخاب مسیر اتصال</h2><p>با تغییر مسیر، تونل‌های فعلی شما در این ورودی بسته می‌شوند. اتصال بعدی برنامه‌ها از مسیر تازه می‌گذرد.</p>
 {{if gt (len .Listeners) 1}}<form method="get" action="/"><label for="listener">ورودی مورد استفادهٔ دستگاه</label><div class="row"><select id="listener" name="listener">{{range .Listeners}}<option value="{{.Value}}" {{if eq .Value $.Listener}}selected{{end}}>{{.Label}}</option>{{end}}</select><button>نمایش ورودی</button></div></form>{{end}}
 <form method="post" action="{{if .Proxy}}/{{else}}/?listener={{.Listener}}{{end}}">
 <fieldset id="methods" hidden><legend>روش انتخاب پروکسی</legend><div class="methods">

@@ -81,9 +81,9 @@ function adminRoutePanel(ip='') {
       const value = mode.value ? route.value : '';
       await api(endpoint,'PUT',{Key:target.Key,Route:value});
       target.Route = value;
-      tell('مسیر برای اتصال‌های جدید ذخیره شد.');
+      tell('مسیر انتخابی اعمال شد.');
     },'primary');
     editor.replaceChildren(labeled('کاربر و ورودی',account),labeled('روش انتخاب',mode),details,save);
   });
-  return panel('مسیر اتصال کاربر',el('p','انتخاب روی اتصال‌های جدید همین کاربر در ورودی انتخاب‌شده اعمال می‌شود.','muted'),open,editor);
+  return panel('مسیر اتصال کاربر',el('p','با تغییر مسیر، تونل‌های فعال همین کاربر در این ورودی بسته می‌شوند تا برنامه‌ها از مسیر تازه وصل شوند.','muted'),open,editor);
 }
