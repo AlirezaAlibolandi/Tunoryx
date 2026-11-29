@@ -3,6 +3,7 @@ package gateway
 import (
 	"context"
 	"testing"
+	"time"
 )
 
 func TestPersonalSmartModesKeepRestrictions(t *testing.T) {
@@ -25,8 +26,8 @@ func TestPersonalSmartModesKeepRestrictions(t *testing.T) {
 
 func TestPreferredRegionsPriorityAndFallback(t *testing.T) {
 	p, a, b := failoverPool()
-	a.node.Country = "DE"
-	b.node.Country = "NL"
+	a.country = exitCountry{Code: "DE", Checked: time.Now()}
+	b.country = exitCountry{Code: "NL", Checked: time.Now()}
 	policy := DefaultPolicy()
 	policy.PersonalRoute = "regions:NL,DE"
 	ctx := WithPolicy(context.Background(), policy)

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"crypto/tls"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -111,6 +112,7 @@ func portalCountries(nodes []gateway.Result) []portalCountry {
 }
 
 type portalExitEvent struct {
+	CountryVerified                                 bool
 	IP, PreviousIP, Protocol, Region, Route, Reason string
 	LatencyMS                                       int64
 	At                                              time.Time
@@ -127,7 +129,7 @@ func recordPortalExit(r *clientRecord, key, route string, c gateway.Connection) 
 	if len(events) == 0 && len(r.RouteHistory) >= 32 {
 		return
 	}
-	e := portalExitEvent{IP: c.IP, Protocol: c.Protocol, Region: c.Region, Route: route, LatencyMS: c.LatencyMS, At: time.Now().UTC(), Reason: "first"}
+	e := portalExitEvent{IP: c.IP, Protocol: c.Protocol, Region: c.Region, CountryVerified: c.Region != "" && c.Region != "unknown", Route: route, LatencyMS: c.LatencyMS, At: time.Now().UTC(), Reason: "first"}
 	if len(events) > 0 {
 		last := events[0]
 		if last.IP == c.IP {
@@ -208,12 +210,14 @@ func (m *customization) portalDiagnostic(w http.ResponseWriter, r *http.Request,
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 24*time.Second)
 	defer cancel()
-	rows := []portalCheck{{Name: "دسترسی به پنل", OK: true, Detail: "درخواست از مرورگر دریافت شد؛ این آزمون مسیر پروکسی دستگاه نیست."}, {Name: "احراز هویت", OK: true, Detail: "دسترسی به این ورودی تأیید شد."}}
+	emit, complete := portalCheckWriter(w, r.URL.Query().Get("stream") == "1")
+	emit(portalCheck{Name: "دسترسی به پنل", OK: true, Detail: "درخواست مرورگر به پنل رسید."})
+	emit(portalCheck{Name: "احراز هویت", OK: true, Detail: "دسترسی به این ورودی تأیید شد."})
 	start := time.Now()
 	dnsCtx, stopDNS := context.WithTimeout(ctx, 3*time.Second)
 	_, err = m.pool.DiagnosticDNS(dnsCtx, "api.ipify.org")
 	stopDNS()
-	rows = append(rows, portalCheck{Name: "DNS میزبان", OK: err == nil, Millis: time.Since(start).Milliseconds(), Detail: probeDetail(err, "نام دامنه از طریق DNS میزبان حل شد.")})
+	emit(portalCheck{Name: "DNS میزبان", OK: err == nil, Millis: time.Since(start).Milliseconds(), Detail: probeDetail(err, "نام دامنه از طریق DNS میزبان حل شد.")})
 	for _, test := range []struct {
 		name, host, path string
 		speed            bool
@@ -222,9 +226,38 @@ func (m *customization) portalDiagnostic(w http.ResponseWriter, r *http.Request,
 		start = time.Now()
 		detail, e := portalDialCheck(step, s, r.RemoteAddr, user, test.host, test.path, test.speed)
 		stop()
-		rows = append(rows, portalCheck{Name: test.name, OK: e == nil, Millis: time.Since(start).Milliseconds(), Detail: probeDetail(e, detail)})
+		emit(portalCheck{Name: test.name, OK: e == nil, Millis: time.Since(start).Milliseconds(), Detail: probeDetail(e, detail)})
 	}
-	respond(w, rows)
+	complete()
+}
+func portalCheckWriter(w http.ResponseWriter, streaming bool) (func(portalCheck), func()) {
+	rows := make([]portalCheck, 0, 6)
+	stream := streaming
+	flusher, canFlush := w.(http.Flusher)
+	stream = stream && canFlush
+	if stream {
+		w.Header().Set("Content-Type", "application/x-ndjson; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("X-Accel-Buffering", "no")
+	}
+	encoder := json.NewEncoder(w)
+	emit := func(row portalCheck) {
+		rows = append(rows, row)
+		if stream {
+			if encoder.Encode(row) == nil {
+				flusher.Flush()
+			}
+		}
+	}
+	return emit, func() {
+		if stream {
+			if encoder.Encode(struct{ Done bool }{true}) == nil {
+				flusher.Flush()
+			}
+		} else {
+			respond(w, rows)
+		}
+	}
 }
 func probeDetail(err error, success string) string {
 	if err != nil {

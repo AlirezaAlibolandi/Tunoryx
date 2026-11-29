@@ -371,10 +371,10 @@ func (p *Pool) ClientExits(listener, user, ip string) []ClientExitView {
 			out[i].Count++
 			continue
 		}
-		view := ClientExitView{IP: a.IP, Protocol: a.Protocol, Node: a.ProxyID[:min(10, len(a.ProxyID))], Count: 1}
+		view := ClientExitView{IP: a.IP, Protocol: a.Protocol, Node: a.ProxyID[:min(10, len(a.ProxyID))], Count: 1, Region: a.Region, LatencyMS: a.LatencyMS}
 		if n := p.nodes[a.ProxyID]; n != nil {
-			view.Region = nodeRegion(n)
 			if n.ip.String() == a.IP {
+				view.Region = nodeRegion(n)
 				view.LatencyMS = n.latency.Milliseconds()
 			}
 		}

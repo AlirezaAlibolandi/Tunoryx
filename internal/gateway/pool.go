@@ -21,6 +21,7 @@ import (
 )
 
 type entry struct {
+	country                                        exitCountry
 	restoredUntil                                  time.Time
 	passiveFailures, checkSamples                  int
 	latencyJitter                                  time.Duration
@@ -46,6 +47,7 @@ type outboundDialer interface {
 }
 
 type Pool struct {
+	countries                                                          countryCache
 	checkpointDirty                                                    bool
 	checkpointPath                                                     string
 	ipHistory                                                          map[netip.Addr]ipHistory
@@ -530,6 +532,11 @@ func (p *Pool) check(ctx context.Context, n *entry) {
 			}
 		}
 	}
+	newLatency := time.Since(t)
+	var country exitCountry
+	if public(ip) && !resourceFailure.Load() && ctx.Err() == nil {
+		country = p.lookupExitCountry(ctx, n.node, ip)
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.checking--
@@ -547,14 +554,20 @@ func (p *Pool) check(ctx context.Context, n *entry) {
 	n.suspect = false
 	n.restoredUntil = time.Time{}
 	oldIP := n.ip
+	oldCountry := n.country
+	n.country = exitCountry{}
 	n.ip = netip.Addr{}
 	if public(ip) {
 		n.ip = ip.Unmap()
+		if country.valid(time.Now()) {
+			n.country = country
+		} else if oldIP == n.ip && oldCountry.valid(time.Now()) {
+			n.country = oldCountry
+		}
 		if oldIP.IsValid() && oldIP != n.ip {
 			n.generation++
 		}
 		n.verified = time.Now()
-		newLatency := time.Since(t)
 		if n.checkSamples > 0 {
 			delta := newLatency - n.latency
 			if delta < 0 {

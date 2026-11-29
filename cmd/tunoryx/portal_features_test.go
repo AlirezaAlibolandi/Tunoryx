@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -113,5 +114,34 @@ func TestPreferredPortalRouteValidation(t *testing.T) {
 	options := map[string]bool{"": true, "mode:balanced": true, "region:DE": true, "region:NL": true}
 	if !validPortalRoute("regions:NL,DE", options) || !validPortalRoute("mode:balanced", options) || validPortalRoute("regions:NL,US", options) || validPortalRoute("regions:DE,DE", options) {
 		t.Fatal("invalid validation result")
+	}
+}
+
+func TestPortalDiagnosticStream(t *testing.T) {
+	for _, streaming := range []bool{false, true} {
+		w := httptest.NewRecorder()
+		emit, complete := portalCheckWriter(w, streaming)
+		emit(portalCheck{Name: "DNS میزبان", OK: true, Millis: 12})
+		if streaming && (!w.Flushed || !strings.Contains(w.Body.String(), "DNS")) {
+			t.Fatal("result was not flushed")
+		}
+		if !streaming && w.Body.Len() != 0 {
+			t.Fatal("legacy response emitted prematurely")
+		}
+		emit(portalCheck{Name: "TCP تلگرام", OK: false})
+		complete()
+		if streaming {
+			decoder := json.NewDecoder(w.Body)
+			var a, b portalCheck
+			var done struct{ Done bool }
+			if decoder.Decode(&a) != nil || decoder.Decode(&b) != nil || decoder.Decode(&done) != nil || !a.OK || b.OK || !done.Done {
+				t.Fatal("invalid stream")
+			}
+		} else {
+			var rows []portalCheck
+			if json.Unmarshal(w.Body.Bytes(), &rows) != nil || len(rows) != 2 || !rows[0].OK || rows[1].OK {
+				t.Fatal("invalid legacy response")
+			}
+		}
 	}
 }

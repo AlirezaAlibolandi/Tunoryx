@@ -173,15 +173,72 @@
   }
   const diagnostics=$('diagnostics-controls');
   const run=$('run-diagnostics');
+  const checkNames=['دسترسی به پنل','احراز هویت','DNS میزبان','HTTPS و IP خروجی','TCP تلگرام','نمونه سرعت دانلود'];
   let diagnosticRunning=false;
   let generation=0;
-  if(diagnostics){diagnostics.hidden=false;run.addEventListener('click', async()=>{
+  let diagAbort=null;
+  const diagnosticNumber=n=>Number(n).toLocaleString('fa-IR');
+  function diagState(state,title,description){
+    $('diagnostics-card').dataset.state=state;
+    $('diagnostic-title').textContent=title;
+    $('diagnostic-status').textContent=description;
+  }
+  function diagReset(){
+    $('diagnostic-results').replaceChildren();
+    $('diagnostic-summary').hidden=true;
+    $('diagnostic-progress-wrap').hidden=true;
+    $('diagnostic-last').textContent='';
+    $('diagnostic-button-text').textContent='شروع آزمون';
+  }
+  function diagRow(name){
+    const row=document.createElement('div');row.className='diagnostic-row';row.dataset.state='pending';
+    const icon=document.createElement('span');icon.className='diagnostic-mark';icon.setAttribute('aria-hidden','true');icon.textContent='·';
+    const body=document.createElement('div');body.className='diagnostic-body';
+    const label=document.createElement('strong');label.textContent=name;
+    const detail=document.createElement('small');detail.textContent='در انتظار';body.append(label,detail);
+    const metric=document.createElement('bdi');metric.className='diagnostic-metric';metric.textContent='—';
+    row.append(icon,body,metric);return {row,icon,detail,metric};
+  }
+  if(diagnostics){diagnostics.hidden=false;run.addEventListener('click',async()=>{
     if(diagnosticRunning||!wasKnown)return;
     diagnosticRunning=true;run.disabled=true;const token=++generation;
-    $('diagnostic-status').textContent='در حال آزمون مسیر…';$('diagnostic-results').replaceChildren();
-    try{const url=new URL('/',location.origin);url.searchParams.set('listener',live.dataset.listener);url.searchParams.set('diagnostic','1');const response=await fetch(url,{method:'POST',credentials:'same-origin',cache:'no-store'});if(token!==generation)return;if(!response.ok)throw Error(response.status===429?'آزمون‌ها محدود هستند؛ یک دقیقه بعد دوباره تلاش کنید.':'دسترسی یا اجرای آزمون ناموفق بود.');const rows=await response.json();if(token!==generation)return;
-      for(const item of rows){const row=document.createElement('div');row.className='diagnostic-row';row.dataset.ok=String(item.OK);const name=document.createElement('strong');name.textContent=(item.OK?'✓ ':'× ')+item.Name;const desc=document.createElement('small');desc.textContent=item.Detail+(item.Millis>0?' · '+item.Millis+' ms':'');row.append(name,desc);$('diagnostic-results').append(row);}$('diagnostic-status').textContent='آزمون پایان یافت.';
-    }catch(e){if(token===generation)$('diagnostic-status').textContent=e.message||'دریافت نتیجه ناموفق بود.';}finally{diagnosticRunning=false;run.disabled=!wasKnown;}
+    const controller=new AbortController();diagAbort=controller;
+    const started=performance.now();let completed=0,passed=0,finished=false;
+    const results=new Map();
+    diagReset();
+    $('diagnostic-progress-wrap').hidden=false;$('diagnostic-summary').hidden=false;
+    $('diagnostic-progress').value=0;$('diagnostic-count').textContent='۰ از ۶';
+    $('diagnostic-passed').textContent='۰';$('diagnostic-failed').textContent='۰';$('diagnostic-duration').textContent='—';
+    $('diagnostic-button-text').textContent='در حال آزمون…';
+    for(const name of checkNames){const row=diagRow(name);results.set(name,row);$('diagnostic-results').append(row.row);}
+    function markNext(){const next=Array.from(results.values()).find(x=>x.row.dataset.state==='pending');if(next){next.row.dataset.state='running';next.icon.textContent='';next.detail.textContent='در حال بررسی…';}}
+    markNext();diagState('running','در حال بررسی اتصال','نتایج به ترتیب تکمیل آزمون نمایش داده می‌شوند.');
+    function accept(item){
+      if(token!==generation)return;
+      if(item.Done===true){finished=true;return;}
+      const el=results.get(item.Name);if(!el||typeof item.OK!=='boolean'||['pass','fail'].includes(el.row.dataset.state))return;
+      completed++;if(item.OK)passed++;
+      el.row.dataset.state=item.OK?'pass':'fail';el.icon.textContent=item.OK?'✓':'×';
+      el.detail.textContent=item.Detail||'—';el.metric.textContent=item.Millis>0?`${item.Millis} ms`:'—';
+      $('diagnostic-progress').value=completed;$('diagnostic-count').textContent=`${diagnosticNumber(completed)} از ۶`;
+      $('diagnostic-passed').textContent=diagnosticNumber(passed);$('diagnostic-failed').textContent=diagnosticNumber(completed-passed);markNext();
+    }
+    try{
+      const url=new URL('/',location.origin);url.searchParams.set('listener',live.dataset.listener);url.searchParams.set('diagnostic','1');url.searchParams.set('stream','1');
+      const response=await fetch(url,{method:'POST',credentials:'same-origin',cache:'no-store',signal:controller.signal});
+      if(token!==generation)return;
+      if(!response.ok)throw Error(response.status===429?'آزمون‌ها محدود هستند؛ یک دقیقه بعد دوباره تلاش کنید.':'دسترسی یا اجرای آزمون ناموفق بود.');
+      if((response.headers.get('content-type')||'').includes('application/x-ndjson')&&response.body){
+        const reader=response.body.getReader(),decoder=new TextDecoder();let pending='';
+        try{while(true){const {value,done}=await reader.read();if(done)break;pending+=decoder.decode(value,{stream:true});const lines=pending.split('\n');pending=lines.pop();for(const line of lines)if(line.trim())accept(JSON.parse(line));}pending+=decoder.decode();if(pending.trim())accept(JSON.parse(pending));}finally{reader.releaseLock();}
+      }else{const rows=await response.json();for(const row of rows)accept(row);finished=true;}
+      if(token!==generation)return;
+      if(!finished||completed!==checkNames.length)throw Error('آزمون ناقص ماند؛ دوباره تلاش کنید.');
+      const httpsOK=results.get('HTTPS و IP خروجی').row.dataset.state==='pass';
+      diagState(passed===completed?'pass':httpsOK?'partial':'fail',passed===completed?'همه آزمون‌ها موفق بودند':httpsOK?'اتصال با محدودیت':'آزمون اتصال ناموفق',passed===completed?'مسیر آزمایش‌شده قابل استفاده است.':httpsOK?'HTTPS برقرار است؛ نتایج ناموفق را بررسی کنید.':'آزمون HTTPS از مسیر انتخابی موفق نشد.');
+      $('diagnostic-last').textContent='آخرین آزمون: '+new Intl.DateTimeFormat('fa-IR',{hour:'2-digit',minute:'2-digit'}).format(new Date());
+    }catch(e){if(token===generation){for(const x of results.values())if(['running','pending'].includes(x.row.dataset.state)){x.row.dataset.state='skipped';x.icon.textContent='—';x.detail.textContent='انجام نشد';}diagState('fail','آزمون کامل نشد',e.message||'دریافت نتیجه ناموفق بود.');}}
+    finally{diagnosticRunning=false;diagAbort=null;run.disabled=!wasKnown;if(token===generation){$('diagnostic-duration').textContent=diagnosticNumber(Math.round((performance.now()-started)/1000))+' ثانیه';$('diagnostic-button-text').textContent='آزمون مجدد';}}
   });}
   function showHistory(known,history){const box=$('exit-history');box.replaceChildren();if(!known||!history?.length){const p=document.createElement('p');p.className='empty-notice';p.textContent=known?'هنوز تغییر IP ثبت نشده است.':'برای مشاهده تاریخچه حساب را تأیید کنید.';box.append(p);return;}
     const reasons={first:'اولین خروجی ثبت‌شده',route:'انتخاب جدید پس از تغییر مسیر',fallback:'تلاش جایگزین موفق',changed:'خروجی متفاوت در اتصال جدید'};
@@ -189,7 +246,7 @@
   function display(data) {
     const known = data.Known === true;
     showHistory(known,data.History);
-    if(run){run.disabled=!known||diagnosticRunning;if(!known){generation++;$('diagnostic-results').replaceChildren();$('diagnostic-status').textContent='برای اجرای آزمون حساب را تأیید کنید.';}}
+    if(run){run.disabled=!known||diagnosticRunning;if(!known){generation++;diagAbort?.abort();diagReset();diagState('idle','حساب را تأیید کنید','برای اجرای آزمون، اطلاعات پروکسی خود را وارد کنید.');}else if(!wasKnown&&!diagnosticRunning){diagState('idle','کیفیت مسیر را بررسی کنید','آزمون دسترسی و سرعت مسیر انتخابی شما.');}}
     const rows = known && Array.isArray(data.Exits) ? data.Exits : [];
     const count = rows.reduce((n, row) => n + (Number(row.Count) || 0), 0);
     hero.dataset.state = !known ? 'auth' : count ? 'active' : 'idle';

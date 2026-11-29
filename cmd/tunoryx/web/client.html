@@ -50,8 +50,18 @@
               <p id="quota-unlimited" {{with .Live.Stats}}{{if .MonthlyLimit}}hidden{{end}}{{else}}hidden{{end}}>برای IP سقف ماهانه تنظیم نشده است.</p>
             </div>
           </article>
-          <article class="card diagnostics"><div class="section-heading"><h2>سلامت اتصال</h2><span class="subtle-tag">آزمون سرور</span></div><p>DNS میزبان، اتصال HTTPS و IP مشاهده‌شده، TCP تلگرام و نمونه دانلود 256 KiB از مسیر انتخابی شما بررسی می‌شوند. این تست، اتصال واقعی مرورگر یا گوشی به مقصد را تضمین نمی‌کند و ترافیک آن محاسبه می‌شود.</p>
-            {{if .Proxy}}<p class="info-note">برای اجرای آزمون از صفحه مستقیم پنل کاربر در آدرس داشبورد استفاده کنید.</p>{{else}}<div id="diagnostics-controls" hidden><button type="button" id="run-diagnostics" class="primary" {{if not .Live.Known}}disabled{{end}}>اجرای آزمون سلامت</button><p id="diagnostic-status" role="status" aria-live="polite"></p><div id="diagnostic-results" class="diagnostic-results" aria-live="polite"></div></div>{{end}}</article>
+          <article class="card diagnostics" id="diagnostics-card" data-state="idle">
+            <div class="section-heading"><h2>سلامت اتصال</h2><span class="subtle-tag">آزمون از سرور</span></div>
+            <div class="diagnostic-hero"><div class="diagnostic-symbol" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg></div><div class="diagnostic-intro"><h3 id="diagnostic-title">کیفیت مسیر را بررسی کنید</h3><p id="diagnostic-status" role="status" aria-live="polite">آزمون دسترسی و سرعت مسیر انتخابی شما.</p></div></div>
+            {{if .Proxy}}<p class="info-note">آزمون از صفحه مستقیم پنل کاربر قابل اجراست.</p>{{else}}
+            <div id="diagnostics-controls" hidden>
+              <div class="diagnostic-progress" id="diagnostic-progress-wrap" hidden><div class="section-heading"><small>پیشرفت آزمون</small><bdi id="diagnostic-count">۰ از ۶</bdi></div><progress id="diagnostic-progress" max="6" value="0" aria-label="پیشرفت آزمون سلامت"></progress></div>
+              <div class="diagnostic-summary" id="diagnostic-summary" hidden><div><small>موفق</small><strong id="diagnostic-passed">۰</strong></div><div><small>ناموفق</small><strong id="diagnostic-failed">۰</strong></div><div><small>مدت آزمون</small><strong id="diagnostic-duration">—</strong></div></div>
+              <div id="diagnostic-results" class="diagnostic-results" aria-label="نتایج آزمون"></div>
+              <div class="diagnostic-actions"><button type="button" id="run-diagnostics" class="primary" {{if not .Live.Known}}disabled{{end}}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg><span id="diagnostic-button-text">شروع آزمون</span></button><small id="diagnostic-last"></small></div>
+            </div>{{end}}
+            <details class="diagnostic-about"><summary>درباره آزمون</summary><p>DNS میزبان، HTTPS و IP خروجی، اتصال TCP تلگرام و نمونه دانلود ۲۵۶ KiB بررسی می‌شوند. آزمون از سرور و از مسیر مجاز کاربر انجام می‌شود، نه از گوشی؛ ترافیک آن نیز محاسبه می‌شود.</p></details>
+          </article>
         </section>
         <section id="route-settings" class="tab-panel" aria-labelledby="route-title">
           <div class="section-intro"><h2 id="route-title">مسیر اتصال</h2><p>روش انتخاب مسیر و خروجی‌های فعال این ورودی</p></div>
@@ -81,7 +91,7 @@
                 </div>
               </div>
               <div id="country-picker" hidden>
-                <p class="info-note">کیفیت ثبت‌شده در مخزن سالم سرور؛ در دسترس بودن برای حساب شما به محدودیت مدیر، مقصد و ظرفیت وابسته است. موقعیت بر اساس اطلاعات کانفیگ است و لزوماً موقعیت IP خروجی نیست.</p>
+                <p class="info-note">کیفیت ثبت‌شده در مخزن سالم سرور؛ در دسترس بودن برای حساب شما به محدودیت مدیر، مقصد و ظرفیت وابسته است. کشور براساس IP خروجی مشاهده‌شده تخمین زده می‌شود؛ اگر قابل تأیید نباشد، نامشخص است.</p>
                 <label class="multi-country-toggle"><input id="country-multi" type="checkbox"> انتخاب چند کشور با اولویت (حداکثر ۵)</label><div class="preferred-summary"><p id="preferred-order" aria-live="polite"></p><button id="clear-preferred" type="button" hidden>پاک کردن انتخاب</button></div><div class="country-tools"><label>جست‌وجوی کشور<input id="country-search" type="search" placeholder="نام یا کد کشور"></label><label>ترتیب نمایش<select id="country-sort"><option value="latency">کمترین میانگین تأخیر</option><option value="count">بیشترین کانفیگ سالم</option><option value="unique">بیشترین IP یکتا</option></select></label></div>
                 <div id="country-list" class="country-list">{{range .Countries}}<button class="country-row" type="button" data-code="{{.Code}}" data-count="{{.Count}}" data-unique="{{.Unique}}" data-latency="{{.Latency}}"><span class="country-name"><bdi class="flag">{{.Code}}</bdi><strong>{{.Code}}</strong></span><small>{{.Count}} سالم · {{.Unique}} IP یکتا</small><bdi>{{if .Latency}}{{.Latency}} ms{{else}}—{{end}}</bdi></button>{{else}}<p>کشور سالمی ثبت نشده است.</p>{{end}}</div>
                 <p id="country-empty" hidden>کشوری با این نام پیدا نشد.</p>
@@ -97,7 +107,6 @@
           <div class="section-intro"><h2 id="usage-title">مصرف ترافیک</h2><p>آمار تجمیعی تمام اتصال‌های ثبت‌شده برای IP دستگاه</p></div>
           <div class="empty-notice" id="usage-empty" {{if .Live.Stats}}hidden{{end}}>آمار مصرف هنوز در دسترس نیست.</div>
           <div data-stats {{if not .Live.Stats}}hidden{{end}} class="stack"><article class="card"><div class="section-heading"><h2>مصرف کل</h2><span class="subtle-tag">از ابتدا</span></div><strong class="big-number" dir="ltr" data-stat="Total">{{with .Live.Stats}}{{volume .Total}}{{end}}</strong><dl class="data-list"><div><dt>دانلود کل</dt><dd data-stat="Downloaded">{{with .Live.Stats}}{{volume .Downloaded}}{{end}}</dd></div><div><dt>آپلود کل</dt><dd data-stat="Uploaded">{{with .Live.Stats}}{{volume .Uploaded}}{{end}}</dd></div><div><dt>مصرف امروز</dt><dd data-stat="Today">{{with .Live.Stats}}{{volume .Today}}{{end}}</dd></div><div><dt>مصرف ماه جاری</dt><dd data-stat="Month">{{with .Live.Stats}}{{volume .Month}}{{end}}</dd></div><div><dt>اتصال‌های ثبت‌شده به‌عنوان فعال برای IP</dt><dd data-stat="Active">{{with .Live.Stats}}{{.Active}}{{end}}</dd></div></dl></article></div>
-          <p class="info-note">روز و ماه بر اساس UTC محاسبه می‌شوند. دستگاه‌هایی که یک IP مشترک دارند، ممکن است آمار مشترک داشته باشند.</p>
         </section>
         <section id="account" class="tab-panel" aria-labelledby="account-title">
           <div class="section-intro"><h2 id="account-title">حساب و دستگاه</h2><p>مشخصات دسترسی فعلی شما</p></div>

@@ -407,19 +407,3 @@ func WithConnectionIdentity(ctx context.Context, listener, username string) cont
 	v.Username = username
 	return context.WithValue(ctx, connectionKey{}, v)
 }
-
-func nodeRegion(n *entry) string {
-	if n.node.Country != "" {
-		return n.node.Country
-	}
-	host := n.node.Host
-	host = strings.TrimSuffix(strings.ToLower(host), ".")
-	index := strings.LastIndexByte(host, '.')
-	if index >= 0 {
-		code := host[index+1:]
-		if len(code) == 2 && code[0] >= 'a' && code[0] <= 'z' && code[1] >= 'a' && code[1] <= 'z' {
-			return strings.ToUpper(code)
-		}
-	}
-	return "unknown"
-}

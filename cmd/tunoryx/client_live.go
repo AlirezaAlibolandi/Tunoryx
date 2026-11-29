@@ -147,6 +147,11 @@ func (m *customization) liveUsage(ip, listener, user string, known bool) usageLi
 	if record := m.clients.disk.Clients[ip]; record != nil {
 		view.Stats = portalStatsFor(m.clients.summary(record))
 		view.History = append([]portalExitEvent(nil), record.RouteHistory[routeKey(listener, user, ip)]...)
+		for i := range view.History {
+			if !view.History[i].CountryVerified {
+				view.History[i].Region = "unknown"
+			}
+		}
 	}
 	m.clients.mu.Unlock()
 	view.Exits = m.pool.ClientExits(listener, user, ip)
