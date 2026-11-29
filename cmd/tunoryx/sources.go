@@ -26,6 +26,7 @@ type source struct {
 	Updated                        time.Time
 	Added, Unsupported             int
 	Duplicates                     int
+	Import                         *gateway.ImportReport `json:",omitempty"`
 	LastRefresh                    time.Time
 	link, etag                     string
 	ids                            []string
@@ -160,6 +161,11 @@ func (m *sources) routes(mux *http.ServeMux) {
 		snapshot := make([]source, len(m.items))
 		for j, i := range m.items {
 			snapshot[j] = *i
+			if i.Import != nil {
+				report := *i.Import
+				report.Issues = nil
+				snapshot[j].Import = &report
+			}
 		}
 		m.mu.Unlock()
 		out := make([]view, 0, len(snapshot))
@@ -235,7 +241,7 @@ func (m *sources) fetch(ctx context.Context, i *source) {
 	if pol.UserAgent != "" {
 		req.Header.Set("User-Agent", pol.UserAgent)
 	}
-	if i.etag != "" && pol.MaxConfigs == 0 && len(pol.Protocols) == 0 {
+	if i.Import != nil && i.etag != "" && pol.MaxConfigs == 0 && len(pol.Protocols) == 0 {
 		req.Header.Set("If-None-Match", i.etag)
 	}
 	resp, e := m.client.Do(req)
@@ -260,14 +266,15 @@ func (m *sources) fetch(ctx context.Context, i *source) {
 	finish("importing", "")
 	ids := map[string]bool{}
 	pol = m.policyFor(i.ID)
-	a, b, e := m.pool.ImportFiltered(body, ids, pol.MaxConfigs, pol.Protocols)
+	report, e := m.pool.ImportDetailed(body, ids, pol.MaxConfigs, pol.Protocols)
 	if e != nil {
 		finish("error", "پردازش اشتراک ناموفق بود")
 		return
 	}
 	m.mu.Lock()
-	i.Added = a
-	i.Unsupported = b
+	i.Added = report.Added
+	i.Unsupported = report.Unsupported
+	i.Import = &report
 	keys := make([]string, 0, len(ids))
 	for id := range ids {
 		keys = append(keys, id)
@@ -275,7 +282,7 @@ func (m *sources) fetch(ctx context.Context, i *source) {
 	sort.Strings(keys)
 	i.ids = keys
 	i.membership = ids
-	i.Duplicates = max(0, len(keys)-a)
+	i.Duplicates = report.Duplicates
 	i.LastRefresh = time.Now()
 	i.etag = resp.Header.Get("ETag")
 	i.State = "ready"

@@ -9,7 +9,6 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
-	"net/url"
 	"runtime"
 	"strings"
 	"sync"
@@ -114,132 +113,12 @@ func (p *Pool) ImportTracked(text string, ids map[string]bool) (int, int, error)
 	return p.ImportFiltered(text, ids, 0, nil)
 }
 func (p *Pool) ImportFiltered(text string, ids map[string]bool, limit int, protocols []string) (int, int, error) {
-	return p.importFiltered(text, ids, limit, protocols, nil)
+	report, err := p.ImportDetailed(text, ids, limit, protocols)
+	return report.Added, report.Unsupported, err
 }
 func (p *Pool) ImportSummary(text string) (added, rejected, duplicates int, err error) {
-	added, rejected, err = p.importFiltered(text, nil, 0, nil, &duplicates)
-	return
-}
-func (p *Pool) importFiltered(text string, ids map[string]bool, limit int, protocols []string, duplicates *int) (int, int, error) {
-	if !strings.Contains(text, "://") {
-		if decoded, ok := feed.Decode(strings.Join(strings.Fields(text), "")); ok {
-			text = decoded
-		}
-	}
-	added, bad := 0, 0
-	var candidates []feed.Node
-	if feed.IsClash(text) {
-		var err error
-		candidates, bad, err = feed.Clash(text)
-		if err != nil {
-			return 0, 0, err
-		}
-	} else if strings.HasPrefix(strings.TrimSpace(text), "{") {
-		var doc struct {
-			Outbounds []json.RawMessage `json:"outbounds"`
-		}
-		if e := json.Unmarshal([]byte(text), &doc); e != nil {
-			return 0, 1, e
-		}
-		if len(doc.Outbounds) == 0 {
-			bad++
-		}
-		for _, raw := range doc.Outbounds {
-			n, e := feed.Native(raw)
-			if e != nil {
-				bad++
-			} else {
-				candidates = append(candidates, n)
-			}
-		}
-	} else {
-		for _, line := range strings.Split(text, "\n") {
-			line = strings.TrimSpace(line)
-			if line == "" || strings.HasPrefix(line, "#") {
-				continue
-			}
-			n, e := feed.Parse(line)
-			if _, fragment, ok := strings.Cut(line, "#"); ok {
-				if name, err := url.PathUnescape(fragment); err == nil && feed.FlagCountry(name) != "" {
-					n.Country = feed.FlagCountry(name)
-				}
-			}
-			if e != nil {
-				bad++
-			} else {
-				candidates = append(candidates, n)
-			}
-		}
-	}
-	if limit > 0 || len(protocols) > 0 {
-		filtered := make([]feed.Node, 0, len(candidates))
-		seen := map[string]bool{}
-		for _, n := range candidates {
-			ok := len(protocols) == 0
-			for _, proto := range protocols {
-				if strings.EqualFold(proto, n.Type) {
-					ok = true
-					break
-				}
-			}
-			if !ok || seen[n.Key()] {
-				continue
-			}
-			seen[n.Key()] = true
-			filtered = append(filtered, n)
-			if limit > 0 && len(filtered) >= limit {
-				break
-			}
-		}
-		candidates = filtered
-	}
-
-	p.importMu.Lock()
-	defer p.importMu.Unlock()
-	for len(candidates) > 0 {
-		chunk := candidates[:min(100, len(candidates))]
-		candidates = candidates[len(chunk):]
-		encoded := map[string]string{}
-		pending := map[string]*entry{}
-		p.mu.Lock()
-		for _, n := range chunk {
-			id := n.Key()
-			if ids != nil {
-				ids[id] = true
-			}
-			if p.nodes[id] != nil || pending[id] != nil {
-				if duplicates != nil {
-					(*duplicates)++
-				}
-				continue
-			}
-			if len(p.nodes)+len(pending) >= 100000 {
-				p.mu.Unlock()
-				return added, bad, errors.New("capacity reached")
-			}
-			b, _ := json.Marshal(n)
-			encoded[id] = string(b)
-			pending[id] = &entry{node: n, next: time.Now()}
-		}
-		p.mu.Unlock()
-		if len(encoded) == 0 {
-			continue
-		}
-		if err := p.db.PutBatch(encoded); err != nil {
-			return added, bad, err
-		}
-		p.mu.Lock()
-		for id, n := range pending {
-			p.nodes[id] = n
-			heap.Push(&p.queue, n)
-		}
-		p.mu.Unlock()
-		added += len(pending)
-	}
-	p.mu.Lock()
-	p.Rejected += bad
-	p.mu.Unlock()
-	return added, bad, nil
+	report, err := p.ImportDetailed(text, nil, 0, nil)
+	return report.Added, report.Unsupported, report.Duplicates + report.AlreadyKnown, err
 }
 
 var reserved = []netip.Prefix{netip.MustParsePrefix("100.64.0.0/10"), netip.MustParsePrefix("198.18.0.0/15"), netip.MustParsePrefix("0.0.0.0/8"), netip.MustParsePrefix("240.0.0.0/4"), netip.MustParsePrefix("64:ff9b::/96"), netip.MustParsePrefix("2002::/16")}

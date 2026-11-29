@@ -23,7 +23,9 @@ func TestDashboardSubscription(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	remote := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("http://example.org:1234\nunknown")) }))
+	remote := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte("http://example.org:1234#one\nhttp://example.org:1234#two\nunknown"))
+	}))
 	defer remote.Close()
 	link := remote.URL + "/secret"
 	m, e := newSources(dir, nil, p)
@@ -47,13 +49,24 @@ func TestDashboardSubscription(t *testing.T) {
 	var rows []struct {
 		State              string
 		Added, Unsupported int
+		Duplicates         int
+		Import             *gateway.ImportReport
 		Progress           gateway.Progress
 	}
-	if e = json.Unmarshal(w.Body.Bytes(), &rows); e != nil || len(rows) != 1 || rows[0].State != "ready" || rows[0].Added != 1 || rows[0].Unsupported != 1 || rows[0].Progress.Pending != 1 || strings.Contains(w.Body.String(), "/secret") {
+	if e = json.Unmarshal(w.Body.Bytes(), &rows); e != nil || len(rows) != 1 || rows[0].State != "ready" || rows[0].Added != 1 || rows[0].Unsupported != 1 || rows[0].Duplicates != 1 || rows[0].Import == nil || rows[0].Import.Received != 3 || rows[0].Import.Unique != 1 || len(rows[0].Import.Issues) != 0 || rows[0].Progress.Pending != 1 || strings.Contains(w.Body.String(), "/secret") {
 		t.Fatal(w.Body.String(), e)
 	}
+	m.fetch(context.Background(), m.items[0])
+	if m.items[0].Import.Added != 0 || m.items[0].Import.AlreadyKnown != 1 || m.items[0].Duplicates != 1 {
+		t.Fatal("refresh stats incorrect")
+	}
+	w = httptest.NewRecorder()
+	mux.ServeHTTP(w, httptest.NewRequest("GET", "/api/sources/"+m.items[0].ID, nil))
+	if !strings.Contains(w.Body.String(), `"position":3`) {
+		t.Fatal("rejection details missing")
+	}
 	restored, e := newSources(dir, nil, p)
-	if e != nil || len(restored.items) != 1 || restored.items[0].link != link || len(restored.items[0].ids) != 1 {
+	if e != nil || len(restored.items) != 1 || restored.items[0].link != link || len(restored.items[0].ids) != 1 || restored.items[0].Import == nil || len(restored.items[0].Import.Issues) != 1 {
 		t.Fatal("subscription lost", e)
 	}
 }

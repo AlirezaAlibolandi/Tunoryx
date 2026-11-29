@@ -14,6 +14,7 @@ type sourceMetadata struct {
 	Name                           string
 	IDs                            []string
 	Added, Unsupported, Duplicates int
+	Import                         *gateway.ImportReport `json:",omitempty"`
 	LastRefresh                    time.Time
 	Disabled                       bool
 }
@@ -38,6 +39,7 @@ func (m *sources) restoreMetadata() {
 		i.Added = v.Added
 		i.Unsupported = v.Unsupported
 		i.Duplicates = v.Duplicates
+		i.Import = v.Import
 		i.LastRefresh = v.LastRefresh
 		i.Disabled = v.Disabled
 		if i.Disabled {
@@ -49,7 +51,7 @@ func (m *sources) restoreMetadata() {
 func (m *sources) saveMetadataLocked() error {
 	data := map[string]sourceMetadata{}
 	for _, i := range m.items {
-		data[i.ID] = sourceMetadata{i.Name, i.ids, i.Added, i.Unsupported, i.Duplicates, i.LastRefresh, i.Disabled}
+		data[i.ID] = sourceMetadata{Name: i.Name, IDs: i.ids, Added: i.Added, Unsupported: i.Unsupported, Duplicates: i.Duplicates, Import: i.Import, LastRefresh: i.LastRefresh, Disabled: i.Disabled}
 	}
 	b, e := json.Marshal(data)
 	if e != nil {

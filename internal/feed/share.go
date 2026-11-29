@@ -10,7 +10,7 @@ import (
 
 func vmessLink(s string) (Node, error) {
 	var n Node
-	bad := errors.New("unsupported vmess link")
+	bad := errors.New("Invalid or unsupported VMess configuration")
 	raw, ok := Decode(strings.TrimPrefix(strings.SplitN(s, "#", 2)[0], "vmess://"))
 	if !ok {
 		return n, bad
@@ -21,10 +21,20 @@ func vmessLink(s string) (Node, error) {
 	}
 	v := map[string]string{}
 	for k, b := range m {
-		if !strings.Contains(" v ps name add port id aid scy net type host path tls sni alpn fp insecure pcs vcn skip-cert-verify security test_name cs dialMode ", " "+k+" ") {
-			return n, bad
+		if k == "ech" || k == "pqv" {
+			var value string
+			if json.Unmarshal(b, &value) != nil || value != "" {
+				return n, errors.New("Unsupported VMess ECH or PQV option")
+			}
+			continue
 		}
-		if k == "skip-cert-verify" && string(b) == "true" { v[k] = "1"; continue }
+		if !strings.Contains(" v ps name add port id aid scy net type host path tls sni alpn fp insecure pcs vcn skip-cert-verify security test_name cs dialMode ", " "+k+" ") {
+			return n, errors.New("Unsupported VMess field")
+		}
+		if k == "skip-cert-verify" && string(b) == "true" {
+			v[k] = "1"
+			continue
+		}
 		var value string
 		if json.Unmarshal(b, &value) != nil {
 			var num json.Number
@@ -35,11 +45,17 @@ func vmessLink(s string) (Node, error) {
 		}
 		v[k] = value
 	}
-	for _, key := range []string{"type","alpn","fp","host","path","sni"} {
-		if strings.EqualFold(v[key],"none") || v[key] == "---" { v[key] = "" }
+	for _, key := range []string{"type", "alpn", "fp", "host", "path", "sni"} {
+		if strings.EqualFold(v[key], "none") || v[key] == "---" {
+			v[key] = ""
+		}
 	}
-	if v["scy"] == "" {v["scy"]=v["security"]}
- if v["cs"]!="" || v["dialMode"]!="" || v["pcs"] != "" || v["vcn"] != "" { return n,bad }
+	if v["scy"] == "" {
+		v["scy"] = v["security"]
+	}
+	if v["cs"] != "" || v["dialMode"] != "" || v["pcs"] != "" || v["vcn"] != "" {
+		return n, bad
+	}
 	port, e := strconv.ParseUint(v["port"], 10, 16)
 	if e != nil || port == 0 || v["id"] == "" || v["add"] == "" || (v["type"] != "" && v["net"] != "ws" && !(v["net"] == "grpc" && v["type"] == "gun")) {
 		return n, bad
@@ -61,17 +77,23 @@ func vmessLink(s string) (Node, error) {
 			name = v["add"]
 		}
 		tls := map[string]any{"enabled": true, "server_name": name}
-		if v["alpn"] != "" { tls["alpn"] = strings.Split(v["alpn"],",") }
-		if v["fp"] != "" { tls["utls"] = map[string]any{"enabled":true,"fingerprint":v["fp"]} }
-		if v["insecure"] == "1" || v["skip-cert-verify"] == "1" { tls["insecure"] = true }
+		if v["alpn"] != "" {
+			tls["alpn"] = strings.Split(v["alpn"], ",")
+		}
+		if v["fp"] != "" {
+			tls["utls"] = map[string]any{"enabled": true, "fingerprint": v["fp"]}
+		}
+		if v["insecure"] == "1" || v["skip-cert-verify"] == "1" {
+			tls["insecure"] = true
+		}
 		cfg["tls"] = tls
 	} else if v["tls"] != "" && v["tls"] != "none" {
 		return n, bad
 	}
 	switch v["net"] {
-	case "", "tcp","raw":
+	case "", "tcp", "raw":
 	case "grpc":
-		cfg["transport"] = map[string]any{"type":"grpc","service_name":v["path"]}
+		cfg["transport"] = map[string]any{"type": "grpc", "service_name": v["path"]}
 	case "ws":
 		tr := map[string]any{"type": "ws", "path": v["path"]}
 		if v["host"] != "" {
@@ -79,19 +101,21 @@ func vmessLink(s string) (Node, error) {
 		}
 		cfg["transport"] = tr
 	default:
-		return n, bad
+		return n, errors.New("Unsupported transport")
 	}
 	b, _ := json.Marshal(cfg)
 	node, err := Native(b)
- node.Country = FlagCountry(v["ps"])
- return node,err
+	node.Country = FlagCountry(v["ps"])
+	return node, err
 }
 func ssLink(u *url.URL) (Node, error) {
 	var n Node
-	bad := errors.New("unsupported shadowsocks link")
+	bad := errors.New("Invalid or unsupported Shadowsocks configuration")
 	for key, values := range u.Query() {
- if len(values)!=1 || !(key=="Telegram" || key=="type" && values[0]=="tcp" || key=="headerType" && values[0]=="none") {return n,bad}
- }
+		if len(values) != 1 || !(key == "Telegram" || key == "type" && values[0] == "tcp" || key == "headerType" && values[0] == "none") {
+			return n, bad
+		}
+	}
 	if u.User == nil || u.Hostname() == "" {
 		return n, bad
 	}

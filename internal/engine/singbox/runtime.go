@@ -21,8 +21,8 @@ import (
 	"github.com/sagernet/sing/service"
 	"io"
 	"net"
+	"strings"
 	"sync"
- "strings"
 	"time"
 	"tunoryx/internal/feed"
 )
@@ -83,7 +83,9 @@ func (r *Runtime) Dial(ctx context.Context, n feed.Node, server, dest string) (n
 	return &ownedConn{Conn: c, owner: releaseCloser(func() { r.cache.release(key, e, false) })}, nil
 }
 func (r *Runtime) create(n feed.Node, server string) (*cachedOutbound, error) {
-	if n.Transport == "xhttp" || n.SpiderX != "" { return r.xray(n, server) }
+	if n.Transport == "xhttp" || n.SpiderX != "" {
+		return r.xray(n, server)
+	}
 	cfg := map[string]any{"server": server, "server_port": n.Port}
 	var opts any
 	switch n.Type {
@@ -108,6 +110,9 @@ func (r *Runtime) create(n feed.Node, server string) (*cachedOutbound, error) {
 		opts = &option.VLESSOutboundOptions{}
 		cfg["uuid"] = n.User
 		cfg["flow"] = n.Flow
+		if n.PacketEncoding != "" {
+			cfg["packet_encoding"] = n.PacketEncoding
+		}
 	}
 	if opts == nil {
 		return nil, errors.New("unsupported outbound")
@@ -118,7 +123,12 @@ func (r *Runtime) create(n feed.Node, server string) (*cachedOutbound, error) {
 	}
 	if n.TLS {
 		tls := map[string]any{"enabled": true, "server_name": n.SNI}
-		if n.ALPN != "" { tls["alpn"] = strings.Split(n.ALPN,",") }; if n.Insecure { tls["insecure"] = true }
+		if n.ALPN != "" {
+			tls["alpn"] = strings.Split(n.ALPN, ",")
+		}
+		if n.Insecure {
+			tls["insecure"] = true
+		}
 		if n.Reality {
 			tls["reality"] = map[string]any{"enabled": true, "public_key": n.PublicKey, "short_id": n.ShortID}
 		}

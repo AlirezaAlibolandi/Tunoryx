@@ -7,18 +7,20 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 )
 
 type Node struct {
- ALPN string `json:"alpn,omitempty"`
- Insecure bool `json:"insecure,omitempty"`
- Mask string `json:"mask,omitempty"`
- Mode string `json:"mode,omitempty"`
- Extra string `json:"extra,omitempty"`
- SpiderX string `json:"spiderX,omitempty"`
- Country string `json:"country,omitempty"`
+	PacketEncoding                                              string `json:"packetEncoding,omitempty"`
+	ALPN                                                        string `json:"alpn,omitempty"`
+	Insecure                                                    bool   `json:"insecure,omitempty"`
+	Mask                                                        string `json:"mask,omitempty"`
+	Mode                                                        string `json:"mode,omitempty"`
+	Extra                                                       string `json:"extra,omitempty"`
+	SpiderX                                                     string `json:"spiderX,omitempty"`
+	Country                                                     string `json:"country,omitempty"`
 	Reality                                                     bool
 	PublicKey, ShortID, Fingerprint                             string
 	Options                                                     string
@@ -28,7 +30,11 @@ type Node struct {
 	TLS                                                         bool
 }
 
-func (n Node) Key() string { n.Country = ""; b, _ := json.Marshal(n); return fmt.Sprintf("%x", sha256.Sum256(b)) }
+func (n Node) Key() string {
+	n.Country = ""
+	b, _ := json.Marshal(n)
+	return fmt.Sprintf("%x", sha256.Sum256(b))
+}
 func Decode(s string) (string, bool) {
 	for _, enc := range []*base64.Encoding{base64.StdEncoding, base64.RawStdEncoding, base64.URLEncoding, base64.RawURLEncoding} {
 		if b, e := enc.DecodeString(s); e == nil {
@@ -44,9 +50,15 @@ func Parse(s string) (Node, error) {
 	}
 	address, _, _ := strings.Cut(strings.TrimSpace(s), "#")
 	u, e := url.Parse(address)
-	bad := errors.New("unsupported configuration")
-	if e != nil || u.Hostname() == "" || u.Path != "" && u.Path != "/" {
-		return n, bad
+	bad := errors.New("Unsupported configuration")
+	if e != nil {
+		return n, errors.New("Malformed URL")
+	}
+	if u.Hostname() == "" {
+		return n, errors.New("Missing server address")
+	}
+	if u.Path != "" && u.Path != "/" {
+		return n, errors.New("Unsupported URL path")
 	}
 	if u.Scheme == "ss" {
 		return ssLink(u)
@@ -55,18 +67,16 @@ func Parse(s string) (Node, error) {
 	n.Host = strings.ToLower(u.Hostname())
 	port, e := strconv.ParseUint(u.Port(), 10, 16)
 	if e != nil || port == 0 {
-		return n, bad
+		return n, errors.New("Invalid server port")
 	}
 	n.Port = uint16(port)
 	if u.User != nil {
 		n.User = u.User.Username()
 		n.Password, _ = u.User.Password()
 	}
-	parts := strings.Split(u.RawQuery,"&")
- for i,part := range parts { if part == "extra=%" {parts[i] = ""} }
- q, e := url.ParseQuery(strings.Join(parts,"&"))
+	q, e := parseLinkQuery(u.RawQuery, n.Type)
 	if e != nil {
-		return n, bad
+		return n, e
 	}
 	switch n.Type {
 	case "https":
@@ -77,12 +87,18 @@ func Parse(s string) (Node, error) {
 	case "http", "socks":
 	case "trojan", "vless":
 		if n.User == "" || n.Password != "" {
-			return n, bad
+			return n, errors.New("Invalid proxy credentials format")
 		}
 		n.TLS = n.Type == "trojan"
-		for k, v := range q {
+		keys := make([]string, 0, len(q))
+		for k := range q {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			v := q[k]
 			if len(v) != 1 {
-				return n, bad
+				return n, errors.New("Duplicate query parameter")
 			}
 			switch k {
 			case "security":
@@ -95,7 +111,7 @@ func Parse(s string) (Node, error) {
 				case "none":
 					n.TLS = false
 				default:
-					return n, bad
+					return n, errors.New("Unsupported security mode")
 				}
 			case "fp":
 				n.Fingerprint = v[0]
@@ -118,40 +134,81 @@ func Parse(s string) (Node, error) {
 			case "Telegram":
 				continue
 			case "mode":
-				if q.Get("type") == "xhttp" { n.Mode = v[0] } else if v[0] != "" && !(q.Get("type") == "grpc" && v[0] == "gun") { return n,bad }
+				if q.Get("type") == "xhttp" {
+					n.Mode = v[0]
+				} else if v[0] != "" && !(q.Get("type") == "grpc" && v[0] == "gun") {
+					return n, errors.New("Unsupported transport mode")
+				}
 			case "spx":
 				n.SpiderX = v[0]
 			case "alpn":
 				n.ALPN = v[0]
 			case "allowInsecure", "insecure":
- if n.Type!="vless" {return n,bad}
-				switch v[0] { case "0","false","": case "1","true": n.Insecure = true; default: return n,bad }
+				if n.Type != "vless" {
+					return n, bad
+				}
+				switch v[0] {
+				case "0", "false", "":
+				case "1", "true":
+					n.Insecure = true
+				default:
+					return n, bad
+				}
 			case "fm":
-				var mask struct { TCP []struct { Type string; Settings struct { Packets,Length,Delay string } } }
+				var mask struct {
+					TCP []struct {
+						Type     string
+						Settings struct{ Packets, Length, Delay string }
+					}
+				}
 				decoder := json.NewDecoder(strings.NewReader(v[0]))
 				decoder.DisallowUnknownFields()
-				if !json.Valid([]byte(v[0])) || decoder.Decode(&mask)!=nil || len(mask.TCP)==0 || q.Get("type")!="xhttp" {return n,bad}
-				for _,entry := range mask.TCP { if entry.Type!="fragment" { return n,bad } }
+				if !json.Valid([]byte(v[0])) || decoder.Decode(&mask) != nil || len(mask.TCP) == 0 || q.Get("type") != "xhttp" {
+					return n, bad
+				}
+				for _, entry := range mask.TCP {
+					if entry.Type != "fragment" {
+						return n, bad
+					}
+				}
 				n.Mask = v[0]
 			case "extra":
-				if q.Get("type") != "xhttp" { return n,bad }
-				var extra map[string]json.RawMessage
-				if json.Unmarshal([]byte(v[0]), &extra) != nil { return n,bad }
-				for key := range extra {
-					if key != "xmux" && key != "xPaddingBytes" && key != "mode" { return n,bad }
-				}
-				raw,_ := json.Marshal(extra)
-				n.Extra = string(raw)
-			case "headerType":
-				if n.Type != "vless" || v[0] != "none" {
+				if q.Get("type") != "xhttp" {
 					return n, bad
+				}
+				var extra map[string]json.RawMessage
+				if json.Unmarshal([]byte(v[0]), &extra) != nil {
+					return n, bad
+				}
+				for key := range extra {
+					if key != "xmux" && key != "xPaddingBytes" && key != "mode" {
+						return n, bad
+					}
+				}
+				raw, _ := json.Marshal(extra)
+				n.Extra = string(raw)
+			case "packetEncoding", "packet_encoding":
+				if n.Type != "vless" || (v[0] != "" && v[0] != "xudp" && v[0] != "packetaddr") {
+					return n, errors.New("Unsupported packet encoding")
+				}
+				if len(q["packetEncoding"]) > 0 && len(q["packet_encoding"]) > 0 {
+					return n, errors.New("Duplicate query parameter")
+				}
+				n.PacketEncoding = v[0]
+			case "authority":
+				if q.Get("type") != "grpc" || v[0] != "" {
+					return n, errors.New("Unsupported gRPC authority")
+				}
+			case "headerType":
+				if n.Type != "vless" || (v[0] != "none" && v[0] != "") {
+					return n, errors.New("Unsupported TCP header type")
 				}
 			case "encryption":
 				if n.Type != "vless" || v[0] != "none" {
-					return n, bad
+					return n, errors.New("Unsupported encryption option")
 				}
 			default:
-				return n, bad
+				return n, errors.New("Unsupported query parameter")
 			}
 		}
 		switch n.Transport {
@@ -161,19 +218,19 @@ func Parse(s string) (Node, error) {
 			n.Path = ""
 		case "ws", "grpc", "httpupgrade", "xhttp":
 		default:
-			return n, bad
+			return n, errors.New("Unsupported transport")
 		}
 		if n.Flow != "" && n.Type != "vless" || n.Service != "" && n.Transport != "grpc" || (n.Path != "" || n.Header != "") && n.Transport != "ws" && n.Transport != "httpupgrade" && n.Transport != "xhttp" || n.SNI != "" && !n.TLS {
 			return n, bad
 		}
 	default:
-		return n, bad
+		return n, errors.New("Unsupported protocol")
 	}
 	if (n.Type == "http" || n.Type == "socks") && len(q) > 0 {
 		return n, bad
 	}
 	if n.Reality && n.PublicKey == "" || !n.Reality && (n.PublicKey != "" || n.ShortID != "") || !n.TLS && n.Fingerprint != "" {
-		return n, bad
+		return n, errors.New("Invalid TLS or REALITY options")
 	}
 	if n.Reality && n.Fingerprint == "" {
 		n.Fingerprint = "chrome"
@@ -182,6 +239,38 @@ func Parse(s string) (Node, error) {
 		n.SNI = n.Host
 	}
 	return n, nil
+}
+
+func parseLinkQuery(raw, protocol string) (url.Values, error) {
+	parts := strings.Split(raw, "&")
+	transport := ""
+	transportCount := 0
+	for _, part := range parts {
+		key, val, _ := strings.Cut(part, "=")
+		decoded, err := url.QueryUnescape(key)
+		if err == nil && decoded == "type" {
+			transportCount++
+			transport, _ = url.QueryUnescape(val)
+		}
+	}
+	for i, part := range parts {
+		if part == "extra=%" {
+			parts[i] = ""
+			continue
+		}
+		key, val, _ := strings.Cut(part, "=")
+		decoded, err := url.QueryUnescape(key)
+		if err == nil && decoded == "host" && protocol == "vless" && transportCount == 1 && (transport == "tcp" || transport == "raw") {
+			if _, err := url.QueryUnescape(val); err != nil {
+				parts[i] = "host="
+			}
+		}
+	}
+	q, err := url.ParseQuery(strings.Join(parts, "&"))
+	if err != nil {
+		return nil, errors.New("Malformed query encoding")
+	}
+	return q, nil
 }
 
 func FlagCountry(label string) string {

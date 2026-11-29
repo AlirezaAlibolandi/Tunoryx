@@ -8,22 +8,27 @@ import (
 )
 
 func Clash(text string) ([]Node, int, error) {
+	nodes, rejected, err := ClashDetailed(text)
+	return nodes, len(rejected), err
+}
+
+func ClashDetailed(text string) ([]Node, []int, error) {
 	var doc struct {
 		Proxies []map[string]any `yaml:"proxies"`
 	}
 	if e := yaml.Unmarshal([]byte(text), &doc); e != nil {
-		return nil, 0, e
+		return nil, nil, e
 	}
 	var nodes []Node
-	bad := 0
-	for _, m := range doc.Proxies {
+	bad := []int{}
+	for index, m := range doc.Proxies {
 		n, e := clashNode(m)
 		if e != nil {
-			bad++
+			bad = append(bad, index+1)
 		} else {
 			name, _ := m["name"].(string)
- n.Country = FlagCountry(name)
- nodes = append(nodes, n)
+			n.Country = FlagCountry(name)
+			nodes = append(nodes, n)
 		}
 	}
 	return nodes, bad, nil
