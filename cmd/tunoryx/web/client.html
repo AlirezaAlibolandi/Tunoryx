@@ -1,26 +1,92 @@
 <!doctype html>
-<html lang="fa" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>مصرف من · Tunoryx</title>
-{{if .Proxy}}<style>{{portalCSS}}</style>{{else}}<link rel="stylesheet" href="/assets/client.css"><script defer src="/assets/client-route.js"></script>{{end}}</head><body>
-<header><div class="bar"><strong class="brand" dir="ltr">{{if not .Proxy}}<img src="/assets/logo.png" alt="" width="36" height="36">{{end}}Tunoryx</strong>{{if .Login}}<a class="login" href="{{.Login}}">ورود</a>{{end}}</div></header>
-<main><div class="heading"><div><h1>مصرف من</h1><span>دستگاه <bdi>{{.IP}}</bdi></span></div><a class="refresh" aria-label="تازه‌سازی آمار" title="تازه‌سازی آمار" href="{{if .Proxy}}/{{else}}/?listener={{.Listener}}{{end}}"><svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 7v5h-5"/><path d="M19.5 11a7.5 7.5 0 1 0-1.8 6.2"/></svg></a></div>
-<section class="connection" id="live-info" data-listener="{{.Listener}}" data-known="{{.Live.Known}}">
-<div class="connection-title"><h2>اتصال فعلی</h2><span class="route-chip">مسیر <b id="saved-route">{{if not .Live.Known}}تأیید نشده{{else if .Live.Route}}{{.Live.Route}}{{else}}خودکار{{end}}</b></span></div>
-<div id="current-exits">{{if .Live.Known}}{{range .Live.Exits}}<article class="exit"><div class="exit-head"><span>IP خروجی</span><bdi data-v="IP">{{.IP}}</bdi></div><dl><div><dt>تأخیر آزمون</dt><dd data-v="LatencyMS">{{if .LatencyMS}}{{.LatencyMS}} ms{{else}}—{{end}}</dd></div><div><dt>کشور مسیر</dt><dd data-v="Region">{{if eq .Region "unknown"}}—{{else}}{{.Region}}{{end}}</dd></div><div><dt>پروتکل</dt><dd data-v="Protocol">{{.Protocol}}</dd></div><div><dt>کانفیگ</dt><dd data-v="Node">{{.Node}}</dd></div><div><dt>تونل فعال</dt><dd data-v="Count">{{.Count}}</dd></div></dl></article>{{else}}در این ورودی تونل فعالی ندارید.{{end}}{{else}}برای دیدن IP خروجی و تأخیر، حساب پروکسی را تأیید کنید.{{end}}</div>
-<template id="exit-card"><article class="exit"><div class="exit-head"><span>IP خروجی</span><bdi data-v="IP"></bdi></div><dl><div><dt>تأخیر آزمون</dt><dd data-v="LatencyMS"></dd></div><div><dt>کشور مسیر</dt><dd data-v="Region"></dd></div><div><dt>پروتکل</dt><dd data-v="Protocol"></dd></div><div><dt>کانفیگ</dt><dd data-v="Node"></dd></div><div><dt>تونل فعال</dt><dd data-v="Count"></dd></div></dl></article></template></section><div class="layout"><section class="usage"><h2>مصرف امروز</h2><strong class="amount" dir="ltr">{{volume (total .Today)}}</strong>
-{{if not .TotalBytes}}<p>هنوز ترافیکی برای این آدرس ثبت نشده است.</p>{{end}}
-<div class="period"><div>این ماه<b dir="ltr">{{volume (total .Month)}}</b></div><div>از ابتدا<b dir="ltr">{{volume .TotalBytes}}</b></div></div></section>
-<section class="details"><h2>ترافیک دستگاه</h2><dl><div><dt>دانلود کل</dt><dd>{{volume .Downloaded}}</dd></div><div><dt>آپلود کل</dt><dd>{{volume .Uploaded}}</dd></div><div><dt>اتصال‌های فعال</dt><dd>{{.Active}}</dd></div></dl></section></div>
-<details id="route-settings" class="routing" {{if .Message}}open{{end}}><summary>{{if and .NeedsAuth (not .Live.Known)}}تأیید حساب و تنظیم مسیر{{else}}تنظیم مسیر اتصال{{end}}</summary><div class="route-body"><p>با تغییر مسیر، تونل‌های فعلی شما در این ورودی بسته می‌شوند. اتصال بعدی برنامه‌ها از مسیر تازه می‌گذرد.</p>
-{{if gt (len .Listeners) 1}}<form method="get" action="/"><label for="listener">ورودی مورد استفادهٔ دستگاه</label><div class="row"><select id="listener" name="listener">{{range .Listeners}}<option value="{{.Value}}" {{if eq .Value $.Listener}}selected{{end}}>{{.Label}}</option>{{end}}</select><button>نمایش ورودی</button></div></form>{{end}}
-<form method="post" action="{{if .Proxy}}/{{else}}/?listener={{.Listener}}{{end}}">
-<fieldset id="methods" hidden><legend>روش انتخاب پروکسی</legend><div class="methods">
-<label><input type="radio" name="method" value="auto"><span>خودکار<small>تونوریکس مسیر سالم را انتخاب کند</small></span></label>
-<label><input type="radio" name="method" value="region"><span>کشور<small>از مسیرهای یک کشور استفاده کن</small></span></label>
-<label><input type="radio" name="method" value="proto"><span>پروتکل<small>نوع اتصال را مشخص کن</small></span></label>
-<label><input type="radio" name="method" value="node"><span>کانفیگ مشخص<small>همیشه از یک پروکسی استفاده کن</small></span></label>
-</div></fieldset><div id="route-choice"><label for="route">مسیر دلخواه</label><select id="route" name="route"><option value="">انتخاب خودکار</option>{{range $group,$items := .Groups}}<optgroup label="{{$group}}">{{range $items}}<option value="{{.Value}}" {{if eq .Value $.Selected}}selected{{end}}>{{.Label}}</option>{{end}}</optgroup>{{end}}</select></div>
-{{if not .Groups}}<small>در حال حاضر مسیر سالمی برای انتخاب دستی موجود نیست.</small>{{end}}
-{{if .NeedsAuth}}<p>برای ذخیره، مشخصات حساب پروکسی این ورودی را وارد کنید.</p><div class="fields"><label>نام کاربری پروکسی<input name="username" required dir="ltr" autocomplete="username"></label><label>رمز پروکسی<input type="password" name="password" required dir="ltr" autocomplete="current-password"></label></div>{{end}}
-{{if .NeedsAuth}}<button type="submit" name="action" value="view" formnovalidate>نمایش وضعیت</button>{{end}}
-<button class="save">ذخیرهٔ مسیر</button>{{if .Message}}<p role="status">{{.Message}}</p>{{end}}</form></div></details>
-<footer>مبنای محاسبهٔ روز و ماه، ساعت جهانی (UTC) است.</footer></main></body></html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0c1017">
+  <title>مصرف من · Tunoryx</title>
+  {{if .Proxy}}<style>{{portalCSS}}</style>{{else}}<link rel="stylesheet" href="/assets/client.css"><script defer src="/assets/client-route.js"></script>{{end}}
+</head>
+<body>
+  <header class="topbar"><div class="shell bar">
+    <a class="brand" dir="ltr" href="{{if .Proxy}}/{{else}}/?listener={{.Listener}}{{end}}" aria-label="Tunoryx">{{if not .Proxy}}<img src="/assets/logo.png" alt="" width="36" height="36">{{end}}<span>tunory<span class="mint">x</span><small>ADAPTIVE PROXY ENGINE</small></span></a>
+    <div class="header-actions">{{if .Login}}<a class="admin-link" href="{{.Login}}">پنل مدیریت</a>{{end}}<a class="icon-button" aria-label="تازه‌سازی صفحه" title="تازه‌سازی صفحه" href="{{if .Proxy}}/{{else}}/?listener={{.Listener}}{{end}}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M19.5 11a7.5 7.5 0 1 0-1.8 6.2"/></svg></a></div>
+  </div></header>
+  <div class="shell portal">
+    <aside class="navigation" aria-label="ناوبری پنل شخصی">
+      <nav id="portal-nav">
+        <a href="#home" data-tab="home"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 10 9-7 9 7v10H3zM9 20v-7h6v7"/></svg><span>خانه</span></a>
+        <a href="#route-settings" data-tab="route-settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="6" r="2"/><circle cx="19" cy="18" r="2"/><path d="M7 6h9a4 4 0 0 1 0 8H8a2 2 0 0 0 0 4h9"/></svg><span>مسیر اتصال</span></a>
+        <a href="#usage" data-tab="usage"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10m8 10V4m8 16v-7M2 20h20"/></svg><span>مصرف</span></a>
+        <a href="#account" data-tab="account"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21v-2a8 8 0 0 1 16 0v2"/></svg><span>حساب</span></a>
+      </nav>
+      <div class="nav-note"><span class="eyebrow">پنل شخصی</span><bdi>{{.IP}}</bdi><small>اطلاعات ترافیک براساس IP ورودی است.</small></div>
+    </aside>
+    <main id="portal-main" data-initial-tab="{{if .Message}}route-settings{{else}}home{{end}}">
+      <div class="page-heading"><div><span class="eyebrow">فضای شخصی شما</span><h1>مصرف من</h1><p>وضعیت اتصال، مسیر خروجی و ترافیک دستگاه</p></div><bdi class="device-tag">{{.IP}}</bdi></div>
+      <div id="live-info" data-listener="{{.Listener}}" data-known="{{.Live.Known}}">
+        <p id="live-status" class="live-status" role="status" hidden></p>
+        <section id="home" class="tab-panel" aria-labelledby="home-title">
+          <article class="card hero" id="connection-hero" data-state="{{if not .Live.Known}}auth{{else if .Live.TunnelCount}}active{{else}}idle{{end}}">
+            <div class="hero-top"><span class="eyebrow" id="home-title">وضعیت اتصال</span><span class="status-pill"><i></i><span id="status-pill">{{if not .Live.Known}}تأیید حساب{{else if .Live.TunnelCount}}فعال{{else}}بدون تونل فعال{{end}}</span></span></div>
+            <div class="hero-content"><div class="connection-symbol"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 4 6v5c0 5 3.2 8.5 8 10 4.8-1.5 8-5 8-10V6zM9 12l2 2 4-4"/></svg></div><div><h2 id="connection-title">{{if not .Live.Known}}حساب را تأیید کنید{{else if .Live.TunnelCount}}اتصال برقرار است{{else}}هنوز تونل فعالی ندارید{{end}}</h2><p id="connection-description">{{if not .Live.Known}}برای مشاهده وضعیت، اطلاعات پروکسی خود را وارد کنید.{{else if .Live.TunnelCount}}{{.Live.TunnelCount}} تونل فعال در این ورودی{{else}}با ایجاد اتصال در برنامه‌تان، وضعیت در اینجا نمایش داده می‌شود.{{end}}</p></div></div>
+            <div class="hero-bottom"><div><small>مسیر انتخابی</small><strong id="saved-route">{{.Live.RouteLabel}}</strong></div><a class="button primary" href="#route-settings"><span id="route-action">{{if .Live.Known}}تغییر مسیر{{else}}تأیید حساب{{end}}</span><span aria-hidden="true">‹</span></a></div>
+          </article>
+          <article class="card main-exit" id="main-exit" {{if not .Live.MainExit}}hidden{{end}}>
+            <div class="section-heading"><h2>خروجی فعال</h2><a href="#route-settings">همه خروجی‌ها ‹</a></div>
+            <div class="exit-overview"><div class="country-symbol"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></svg></div><div class="exit-location"><strong id="main-region">{{with .Live.MainExit}}{{if eq .Region "unknown"}}کشور نامشخص{{else}}{{.Region}}{{end}}{{end}}</strong><bdi id="main-ip">{{with .Live.MainExit}}{{.IP}}{{end}}</bdi></div><div class="exit-quality"><strong id="main-latency" dir="ltr">{{with .Live.MainExit}}{{if .LatencyMS}}{{.LatencyMS}} ms{{else}}—{{end}}{{end}}</strong><small>تأخیر آزمون</small></div></div>
+            <div class="exit-meta"><bdi id="main-protocol">{{with .Live.MainExit}}{{.Protocol}}{{end}}</bdi><span id="extra-exits">{{len .Live.Exits}} مسیر فعال</span></div>
+          </article>
+          <div class="empty-notice" id="no-stats" {{if .Live.Stats}}hidden{{end}}>{{if .Live.Known}}هنوز آمار ترافیکی برای این IP ثبت نشده است.{{else}}آمار پس از تأیید حساب نمایش داده می‌شود.{{end}}</div>
+          <div class="stat-grid" data-stats {{if not .Live.Stats}}hidden{{end}}>
+            <article class="card stat"><span class="stat-icon download">↓</span><small>سرعت دانلود IP</small><strong dir="ltr"><span data-stat="DownMbps">{{with .Live.Stats}}{{printf "%.1f" .DownMbps}}{{end}}</span> <em>Mbps</em></strong></article>
+            <article class="card stat"><span class="stat-icon upload">↑</span><small>سرعت آپلود IP</small><strong dir="ltr"><span data-stat="UpMbps">{{with .Live.Stats}}{{printf "%.1f" .UpMbps}}{{end}}</span> <em>Mbps</em></strong></article>
+          </div>
+          <article class="card" data-stats {{if not .Live.Stats}}hidden{{end}}>
+            <div class="section-heading"><h2>مصرف امروز</h2><a href="#usage">جزئیات مصرف ‹</a></div>
+            <strong class="big-number" dir="ltr" data-stat="Today">{{with .Live.Stats}}{{volume .Today}}{{end}}</strong>
+            <div class="quota"><div class="section-heading"><small>سهمیه ماهانه IP</small><bdi data-stat="Month">{{with .Live.Stats}}{{volume .Month}}{{end}}</bdi></div>
+              <div id="quota-limited" {{with .Live.Stats}}{{if not .MonthlyLimit}}hidden{{end}}{{else}}hidden{{end}}><progress id="quota-progress" max="100" value="{{with .Live.Stats}}{{.MonthlyPercent}}{{else}}0{{end}}" aria-label="درصد سهمیه ماهانه مصرف‌شده"></progress><div class="quota-label"><span><bdi data-stat="MonthlyRemaining">{{with .Live.Stats}}{{volume .MonthlyRemaining}}{{end}}</bdi> باقی‌مانده</span><span>از <bdi data-stat="MonthlyLimit">{{with .Live.Stats}}{{volume .MonthlyLimit}}{{end}}</bdi></span></div></div>
+              <p id="quota-unlimited" {{with .Live.Stats}}{{if .MonthlyLimit}}hidden{{end}}{{else}}hidden{{end}}>برای IP سقف ماهانه تنظیم نشده است.</p>
+            </div>
+          </article>
+        </section>
+        <section id="route-settings" class="tab-panel" aria-labelledby="route-title">
+          <div class="section-intro"><h2 id="route-title">مسیر اتصال</h2><p>روش انتخاب مسیر و خروجی‌های فعال این ورودی</p></div>
+          <article class="card"><div class="section-heading"><h2>خروجی‌های فعال</h2><span class="subtle-tag" id="exit-count">{{len .Live.Exits}} مسیر</span></div>
+            <div id="current-exits">{{if .Live.Known}}{{range .Live.Exits}}<article class="exit-row"><div class="exit-row-head"><bdi data-v="IP">{{.IP}}</bdi><span class="subtle-tag" data-v="Protocol">{{.Protocol}}</span></div><dl class="exit-data"><div><dt>کشور</dt><dd data-v="Region">{{if eq .Region "unknown"}}—{{else}}{{.Region}}{{end}}</dd></div><div><dt>تأخیر آزمون</dt><dd data-v="LatencyMS">{{if .LatencyMS}}{{.LatencyMS}} ms{{else}}—{{end}}</dd></div><div><dt>کانفیگ</dt><dd data-v="Node">{{.Node}}</dd></div><div><dt>تونل فعال</dt><dd data-v="Count">{{.Count}}</dd></div></dl></article>{{else}}<p class="empty-notice">در این ورودی تونل فعالی ندارید.</p>{{end}}{{else}}<p class="empty-notice">برای مشاهده خروجی‌ها حساب پروکسی را تأیید کنید.</p>{{end}}</div>
+            <template id="exit-card"><article class="exit-row"><div class="exit-row-head"><bdi data-v="IP"></bdi><span class="subtle-tag" data-v="Protocol"></span></div><dl class="exit-data"><div><dt>کشور</dt><dd data-v="Region"></dd></div><div><dt>تأخیر آزمون</dt><dd data-v="LatencyMS"></dd></div><div><dt>کانفیگ</dt><dd data-v="Node"></dd></div><div><dt>تونل فعال</dt><dd data-v="Count"></dd></div></dl></article></template>
+          </article>
+          <article class="card routing"><h2>تنظیم مسیر</h2><p>با تغییر مسیر، تونل‌های فعلی شما در این ورودی بسته می‌شوند. اتصال بعدی از مسیر تازه می‌گذرد.</p>
+            {{if gt (len .Listeners) 1}}<form method="get" action="/"><label for="listener">ورودی مورد استفاده</label><div class="field-row"><select id="listener" name="listener">{{range .Listeners}}<option value="{{.Value}}" {{if eq .Value $.Listener}}selected{{end}}>{{.Label}}</option>{{end}}</select><button type="submit">نمایش ورودی</button></div></form>{{end}}
+            <form method="post" action="{{if .Proxy}}/{{else}}/?listener={{.Listener}}{{end}}" id="route-form">
+              <fieldset id="methods" hidden><legend>روش انتخاب پروکسی</legend><div class="methods">
+                <label><input type="radio" name="method" value="auto"><span>خودکار<small>انتخاب مسیر سالم توسط موتور</small></span></label>
+                <label><input type="radio" name="method" value="region"><span>کشور<small>انتخاب موقعیت خروجی</small></span></label>
+                <label><input type="radio" name="method" value="proto"><span>پروتکل<small>انتخاب نوع اتصال</small></span></label>
+                <label><input type="radio" name="method" value="node"><span>کانفیگ مشخص<small>انتخاب یک پروکسی</small></span></label>
+              </div></fieldset>
+              <div id="route-choice"><label for="route">مسیر دلخواه</label><select id="route" name="route"><option value="">انتخاب خودکار</option>{{range $group,$items := .Groups}}<optgroup label="{{$group}}">{{range $items}}<option value="{{.Value}}" {{if eq .Value $.Selected}}selected{{end}}>{{.Label}}</option>{{end}}</optgroup>{{end}}</select></div>
+              {{if not .Groups}}<small>در حال حاضر مسیر سالمی برای انتخاب دستی موجود نیست.</small>{{end}}
+              {{if .NeedsAuth}}<div class="auth-fields"><h3>تأیید حساب پروکسی</h3><p>برای ذخیره مسیر یا مشاهده وضعیت، مشخصات پروکسی این ورودی را وارد کنید.</p><div class="fields"><label>نام کاربری<input name="username" required dir="ltr" autocomplete="username"></label><label>رمز پروکسی<input type="password" name="password" required dir="ltr" autocomplete="current-password"></label></div></div>{{end}}
+              <div class="form-actions">{{if .NeedsAuth}}<button type="submit" name="action" value="view" formnovalidate>نمایش وضعیت</button>{{end}}<button type="submit" class="primary">ذخیره مسیر</button></div>{{if .Message}}<p id="route-message" class="message" role="status">{{.Message}}</p>{{end}}
+            </form>
+          </article>
+        </section>
+        <section id="usage" class="tab-panel" aria-labelledby="usage-title">
+          <div class="section-intro"><h2 id="usage-title">مصرف ترافیک</h2><p>آمار تجمیعی تمام اتصال‌های ثبت‌شده برای IP دستگاه</p></div>
+          <div class="empty-notice" id="usage-empty" {{if .Live.Stats}}hidden{{end}}>آمار مصرف هنوز در دسترس نیست.</div>
+          <div data-stats {{if not .Live.Stats}}hidden{{end}} class="stack"><article class="card"><div class="section-heading"><h2>مصرف کل</h2><span class="subtle-tag">از ابتدا</span></div><strong class="big-number" dir="ltr" data-stat="Total">{{with .Live.Stats}}{{volume .Total}}{{end}}</strong><dl class="data-list"><div><dt>دانلود کل</dt><dd data-stat="Downloaded">{{with .Live.Stats}}{{volume .Downloaded}}{{end}}</dd></div><div><dt>آپلود کل</dt><dd data-stat="Uploaded">{{with .Live.Stats}}{{volume .Uploaded}}{{end}}</dd></div><div><dt>مصرف امروز</dt><dd data-stat="Today">{{with .Live.Stats}}{{volume .Today}}{{end}}</dd></div><div><dt>مصرف ماه جاری</dt><dd data-stat="Month">{{with .Live.Stats}}{{volume .Month}}{{end}}</dd></div><div><dt>اتصال‌های ثبت‌شده به‌عنوان فعال برای IP</dt><dd data-stat="Active">{{with .Live.Stats}}{{.Active}}{{end}}</dd></div></dl></article></div>
+          <p class="info-note">روز و ماه بر اساس UTC محاسبه می‌شوند. دستگاه‌هایی که یک IP مشترک دارند، ممکن است آمار مشترک داشته باشند.</p>
+        </section>
+        <section id="account" class="tab-panel" aria-labelledby="account-title">
+          <div class="section-intro"><h2 id="account-title">حساب و دستگاه</h2><p>مشخصات دسترسی فعلی شما</p></div>
+          <article class="card"><div class="account-heading"><div class="country-symbol"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/></svg></div><div><h2>دستگاه فعلی</h2><bdi>{{.IP}}</bdi></div></div><dl class="data-list"><div><dt>ورودی</dt><dd>{{.Listener}}</dd></div><div><dt>وضعیت مشاهده مسیر</dt><dd id="account-status">{{if .Live.Known}}در دسترس{{else}}نیاز به تأیید{{end}}</dd></div><div><dt>مبنای آمار</dt><dd>IP ورودی</dd></div><div><dt>نوع دسترسی</dt><dd>{{if .Proxy}}صفحه داخلی پروکسی{{else if .NeedsAuth}}احراز هویت پروکسی{{else}}براساس IP{{end}}</dd></div></dl>{{if .NeedsAuth}}<a class="button secondary" href="#route-settings">تأیید حساب و تنظیم مسیر</a>{{end}}</article>
+          {{if .Login}}<article class="card admin-card"><div><h2>مدیریت سرور</h2><p>ورود مدیر برای تنظیمات موتور و مدیریت کلاینت‌ها</p></div><a class="button secondary" href="{{.Login}}">ورود مدیر</a></article>{{end}}
+        </section>
+      </div>
+      <footer><span dir="ltr">Tunoryx · Adaptive Proxy Engine</span><span>{{if .Proxy}}برای به‌روزرسانی، صفحه را تازه‌سازی کنید.{{else}}آمار در بازه‌های کوتاه به‌روزرسانی می‌شود.{{end}}</span></footer>
+    </main>
+  </div>
+</body>
+</html>
