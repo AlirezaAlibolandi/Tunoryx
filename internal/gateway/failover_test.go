@@ -178,7 +178,12 @@ func TestSuspectRequiresSuccessfulRecheck(t *testing.T) {
 	if fresh(a) || a.failures != 1 || a.suspect || time.Until(a.next) < 50*time.Second || p.limit != 2 {
 		t.Fatal("failed probe did not back off")
 	}
-	p.engine = dialFunc(func(context.Context, feed.Node, string, string) (net.Conn, error) { return probeConn(), nil })
+	p.engine = dialFunc(func(_ context.Context, _ feed.Node, _, target string) (net.Conn, error) {
+		if target != "8.8.4.4:80" {
+			return nil, errors.New("unexpected probe destination")
+		}
+		return probeConn(), nil
+	})
 	runCheck(p, a)
 	if !fresh(a) || a.failures != 0 || a.suspect || len(p.queue) != 2 {
 		t.Fatal("successful recheck did not restore exit")
@@ -189,7 +194,10 @@ func TestInFlightProbeCannotRestoreInvalidatedExit(t *testing.T) {
 	p, a, _ := failoverPool()
 	started := make(chan struct{})
 	proceed := make(chan struct{})
-	p.engine = dialFunc(func(context.Context, feed.Node, string, string) (net.Conn, error) {
+	p.engine = dialFunc(func(_ context.Context, _ feed.Node, _, target string) (net.Conn, error) {
+		if target != "8.8.4.4:80" {
+			return nil, errors.New("unexpected probe destination")
+		}
 		close(started)
 		<-proceed
 		return probeConn(), nil
@@ -209,7 +217,12 @@ func TestInFlightProbeCannotRestoreInvalidatedExit(t *testing.T) {
 func TestTargetCooldownSurvivesHealthyProbe(t *testing.T) {
 	p, a, b := failoverPool()
 	p.markSuspectForTarget(a, 0, "target.test:443")
-	p.engine = dialFunc(func(context.Context, feed.Node, string, string) (net.Conn, error) { return probeConn(), nil })
+	p.engine = dialFunc(func(_ context.Context, _ feed.Node, _, target string) (net.Conn, error) {
+		if target != "8.8.4.4:80" {
+			return nil, errors.New("unexpected probe destination")
+		}
+		return probeConn(), nil
+	})
 	runCheck(p, a)
 	if !fresh(a) {
 		t.Fatal("expected healthy probe")
