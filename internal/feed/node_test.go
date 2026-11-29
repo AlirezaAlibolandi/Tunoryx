@@ -31,3 +31,17 @@ func TestVLESSRealityTCPHeaderNone(t *testing.T) {
 		}
 	}
 }
+
+func TestExtendedSubscriptionTransports(t *testing.T) {
+	links := []string{
+		"vless://id@example.org:443?type=xhttp&security=tls&mode=stream-one&alpn=h2&extra=%7B%22xmux%22%3A%7B%7D%7D",
+		"vless://id@example.org:443?type=raw&security=reality&pbk=test&spx=%2F&fp=firefox&insecure=0#label%",
+		"vless://id@example.org:443?type=grpc&security=tls&mode=gun&serviceName=test",
+		"ss://YWVzLTEyOC1nY206cHc@example.org:4567?type=tcp&headerType=none",
+	}
+	for _, link := range links {
+		if _, err := Parse(link); err != nil {
+			t.Errorf("unexpected parse failure: %v", err)
+		}
+	}
+}

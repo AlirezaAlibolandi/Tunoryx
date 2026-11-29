@@ -21,9 +21,10 @@ func vmessLink(s string) (Node, error) {
 	}
 	v := map[string]string{}
 	for k, b := range m {
-		if !strings.Contains(" v ps add port id aid scy net type host path tls sni ", " "+k+" ") {
+		if !strings.Contains(" v ps name add port id aid scy net type host path tls sni alpn fp insecure pcs vcn skip-cert-verify security test_name cs dialMode ", " "+k+" ") {
 			return n, bad
 		}
+		if k == "skip-cert-verify" && string(b) == "true" { v[k] = "1"; continue }
 		var value string
 		if json.Unmarshal(b, &value) != nil {
 			var num json.Number
@@ -34,9 +35,13 @@ func vmessLink(s string) (Node, error) {
 		}
 		v[k] = value
 	}
- n.Country = FlagCountry(v["ps"])
+	for _, key := range []string{"type","alpn","fp","host","path","sni"} {
+		if strings.EqualFold(v[key],"none") || v[key] == "---" { v[key] = "" }
+	}
+	if v["scy"] == "" {v["scy"]=v["security"]}
+ if v["cs"]!="" || v["dialMode"]!="" || v["pcs"] != "" || v["vcn"] != "" { return n,bad }
 	port, e := strconv.ParseUint(v["port"], 10, 16)
-	if e != nil || port == 0 || v["id"] == "" || v["add"] == "" || (v["type"] != "" && v["type"] != "none") {
+	if e != nil || port == 0 || v["id"] == "" || v["add"] == "" || (v["type"] != "" && v["net"] != "ws" && !(v["net"] == "grpc" && v["type"] == "gun")) {
 		return n, bad
 	}
 	cfg := map[string]any{"type": "vmess", "server": v["add"], "server_port": port, "uuid": v["id"]}
@@ -55,15 +60,18 @@ func vmessLink(s string) (Node, error) {
 		if name == "" {
 			name = v["add"]
 		}
-		cfg["tls"] = map[string]any{"enabled": true, "server_name": name}
-	} else if v["tls"] != "" && v["tls"] != "none" || v["sni"] != "" {
+		tls := map[string]any{"enabled": true, "server_name": name}
+		if v["alpn"] != "" { tls["alpn"] = strings.Split(v["alpn"],",") }
+		if v["fp"] != "" { tls["utls"] = map[string]any{"enabled":true,"fingerprint":v["fp"]} }
+		if v["insecure"] == "1" || v["skip-cert-verify"] == "1" { tls["insecure"] = true }
+		cfg["tls"] = tls
+	} else if v["tls"] != "" && v["tls"] != "none" {
 		return n, bad
 	}
 	switch v["net"] {
-	case "", "tcp":
-		if v["host"] != "" || v["path"] != "" {
-			return n, bad
-		}
+	case "", "tcp","raw":
+	case "grpc":
+		cfg["transport"] = map[string]any{"type":"grpc","service_name":v["path"]}
 	case "ws":
 		tr := map[string]any{"type": "ws", "path": v["path"]}
 		if v["host"] != "" {
@@ -74,12 +82,17 @@ func vmessLink(s string) (Node, error) {
 		return n, bad
 	}
 	b, _ := json.Marshal(cfg)
-	return Native(b)
+	node, err := Native(b)
+ node.Country = FlagCountry(v["ps"])
+ return node,err
 }
 func ssLink(u *url.URL) (Node, error) {
 	var n Node
 	bad := errors.New("unsupported shadowsocks link")
-	if u.User == nil || u.RawQuery != "" || u.Hostname() == "" {
+	for key, values := range u.Query() {
+ if len(values)!=1 || !(key=="Telegram" || key=="type" && values[0]=="tcp" || key=="headerType" && values[0]=="none") {return n,bad}
+ }
+	if u.User == nil || u.Hostname() == "" {
 		return n, bad
 	}
 	method := u.User.Username()

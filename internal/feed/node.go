@@ -12,6 +12,12 @@ import (
 )
 
 type Node struct {
+ ALPN string `json:"alpn,omitempty"`
+ Insecure bool `json:"insecure,omitempty"`
+ Mask string `json:"mask,omitempty"`
+ Mode string `json:"mode,omitempty"`
+ Extra string `json:"extra,omitempty"`
+ SpiderX string `json:"spiderX,omitempty"`
  Country string `json:"country,omitempty"`
 	Reality                                                     bool
 	PublicKey, ShortID, Fingerprint                             string
@@ -36,7 +42,8 @@ func Parse(s string) (Node, error) {
 	if strings.HasPrefix(s, "vmess://") {
 		return vmessLink(s)
 	}
-	u, e := url.Parse(strings.TrimSpace(s))
+	address, _, _ := strings.Cut(strings.TrimSpace(s), "#")
+	u, e := url.Parse(address)
 	bad := errors.New("unsupported configuration")
 	if e != nil || u.Hostname() == "" || u.Path != "" && u.Path != "/" {
 		return n, bad
@@ -55,7 +62,9 @@ func Parse(s string) (Node, error) {
 		n.User = u.User.Username()
 		n.Password, _ = u.User.Password()
 	}
-	q, e := url.ParseQuery(u.RawQuery)
+	parts := strings.Split(u.RawQuery,"&")
+ for i,part := range parts { if part == "extra=%" {parts[i] = ""} }
+ q, e := url.ParseQuery(strings.Join(parts,"&"))
 	if e != nil {
 		return n, bad
 	}
@@ -106,8 +115,35 @@ func Parse(s string) (Node, error) {
 				n.Service = v[0]
 			case "flow":
 				n.Flow = v[0]
+			case "Telegram":
+				continue
+			case "mode":
+				if q.Get("type") == "xhttp" { n.Mode = v[0] } else if v[0] != "" && !(q.Get("type") == "grpc" && v[0] == "gun") { return n,bad }
+			case "spx":
+				n.SpiderX = v[0]
+			case "alpn":
+				n.ALPN = v[0]
+			case "allowInsecure", "insecure":
+ if n.Type!="vless" {return n,bad}
+				switch v[0] { case "0","false","": case "1","true": n.Insecure = true; default: return n,bad }
+			case "fm":
+				var mask struct { TCP []struct { Type string; Settings struct { Packets,Length,Delay string } } }
+				decoder := json.NewDecoder(strings.NewReader(v[0]))
+				decoder.DisallowUnknownFields()
+				if !json.Valid([]byte(v[0])) || decoder.Decode(&mask)!=nil || len(mask.TCP)==0 || q.Get("type")!="xhttp" {return n,bad}
+				for _,entry := range mask.TCP { if entry.Type!="fragment" { return n,bad } }
+				n.Mask = v[0]
+			case "extra":
+				if q.Get("type") != "xhttp" { return n,bad }
+				var extra map[string]json.RawMessage
+				if json.Unmarshal([]byte(v[0]), &extra) != nil { return n,bad }
+				for key := range extra {
+					if key != "xmux" && key != "xPaddingBytes" && key != "mode" { return n,bad }
+				}
+				raw,_ := json.Marshal(extra)
+				n.Extra = string(raw)
 			case "headerType":
-				if n.Type != "vless" || v[0] != "none" || (q.Get("type") != "" && q.Get("type") != "tcp") {
+				if n.Type != "vless" || v[0] != "none" {
 					return n, bad
 				}
 			case "encryption":
@@ -119,13 +155,15 @@ func Parse(s string) (Node, error) {
 			}
 		}
 		switch n.Transport {
-		case "tcp":
+		case "tcp", "raw", "":
 			n.Transport = ""
-		case "", "ws", "grpc", "httpupgrade":
+			n.Header = ""
+			n.Path = ""
+		case "ws", "grpc", "httpupgrade", "xhttp":
 		default:
 			return n, bad
 		}
-		if n.Flow != "" && n.Type != "vless" || n.Service != "" && n.Transport != "grpc" || (n.Path != "" || n.Header != "") && n.Transport != "ws" && n.Transport != "httpupgrade" || n.SNI != "" && !n.TLS {
+		if n.Flow != "" && n.Type != "vless" || n.Service != "" && n.Transport != "grpc" || (n.Path != "" || n.Header != "") && n.Transport != "ws" && n.Transport != "httpupgrade" && n.Transport != "xhttp" || n.SNI != "" && !n.TLS {
 			return n, bad
 		}
 	default:

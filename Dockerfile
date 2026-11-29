@@ -1,6 +1,8 @@
 # syntax=docker/dockerfile:1.7
 ARG GO_IMAGE=golang:1.26-bookworm
 ARG RUNTIME_IMAGE=debian:bookworm-slim
+ARG XRAY_IMAGE=ghcr.io/xtls/xray-core:26.9.9
+FROM ${XRAY_IMAGE} AS xray
 
 FROM --platform=$BUILDPLATFORM ${GO_IMAGE} AS builder
 WORKDIR /src
@@ -33,6 +35,7 @@ RUN --mount=type=cache,id=tunoryx-go-mod,target=/go/pkg/mod,sharing=locked \
     go build -buildvcs=false -trimpath -tags with_utls -ldflags='-s -w' -o /out/tunoryx ./cmd/tunoryx
 
 FROM ${RUNTIME_IMAGE} AS runtime
+COPY --from=xray /usr/local/bin/xray /usr/local/bin/xray
 WORKDIR /app
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates libsqlite3-0 \

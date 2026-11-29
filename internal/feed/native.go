@@ -38,7 +38,7 @@ func Native(raw json.RawMessage) (Node, error) {
 				return n, bad
 			}
 			for key := range opts {
-				if !strings.Contains(" enabled server_name alpn min_version max_version ", " "+key+" ") {
+				if !strings.Contains(" enabled server_name alpn min_version max_version insecure utls ", " "+key+" ") {
 					return n, bad
 				}
 			}

@@ -112,6 +112,13 @@ func (p *Pool) ImportTracked(text string, ids map[string]bool) (int, int, error)
 	return p.ImportFiltered(text, ids, 0, nil)
 }
 func (p *Pool) ImportFiltered(text string, ids map[string]bool, limit int, protocols []string) (int, int, error) {
+	return p.importFiltered(text, ids, limit, protocols, nil)
+}
+func (p *Pool) ImportSummary(text string) (added, rejected, duplicates int, err error) {
+	added, rejected, err = p.importFiltered(text,nil,0,nil,&duplicates)
+	return
+}
+func (p *Pool) importFiltered(text string, ids map[string]bool, limit int, protocols []string, duplicates *int) (int, int, error) {
 	if !strings.Contains(text, "://") {
 		if decoded, ok := feed.Decode(strings.Join(strings.Fields(text), "")); ok {
 			text = decoded
@@ -199,6 +206,7 @@ func (p *Pool) ImportFiltered(text string, ids map[string]bool, limit int, proto
 				ids[id] = true
 			}
 			if p.nodes[id] != nil || pending[id] != nil {
+				if duplicates != nil { (*duplicates)++ }
 				continue
 			}
 			if len(p.nodes)+len(pending) >= 100000 {

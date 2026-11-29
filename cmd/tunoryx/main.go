@@ -263,12 +263,12 @@ func run() error {
 			http.Error(w, "input too large", 413)
 			return
 		}
-		a, b, e := p.Import(s)
+		a, b, duplicates, e := p.ImportSummary(s)
 		if e != nil {
 			http.Error(w, "import failed", 500)
 			return
 		}
-		json.NewEncoder(w).Encode(map[string]int{"added": a, "unsupported": b})
+		json.NewEncoder(w).Encode(map[string]int{"added": a, "unsupported": b, "duplicates":duplicates})
 	})
 	al, e := net.Listen(bindNetwork(c.AdminHost), addr)
 	if e != nil {
