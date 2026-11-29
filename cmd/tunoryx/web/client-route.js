@@ -27,8 +27,14 @@
   const methods = document.getElementById('methods');
   const choice = document.getElementById('route-choice');
   const label = choice.querySelector('label');
-  const labels = {region: 'کشور مسیر', proto: 'پروتکل اتصال', node: 'کانفیگ پروکسی'};
-  const modeOf = value => value.split(':')[0] || 'auto';
+  const labels = {mode: 'حالت اتصال', region: 'کشور مسیر', proto: 'پروتکل اتصال', node: 'کانفیگ پروکسی'};
+  const smartLabels = {balanced:'متعادل · Smart Balanced',fastest:'سرعت بالا · Fastest',latency:'کمترین تأخیر · Lowest Latency',reliable:'پایداری · Most Reliable',sticky:'حفظ IP · Sticky Client'};
+  const smart = document.getElementById('smart-modes');
+  const countries = document.getElementById('country-picker');
+  const countryList = document.getElementById('country-list');
+  const modeOf = value => value.startsWith('regions:')?'region':value.split(':')[0] || 'auto';
+  const multi=document.getElementById('country-multi');
+  let preferred=[];
   const selected = picker.value;
   const previous = new Map([[modeOf(selected), selected]]);
   const lists = new Map([['auto', [picker.options[0].cloneNode(true)]]]);
@@ -50,10 +56,41 @@
     picker.replaceChildren(...(lists.get(mode) || []));
     if (previous.has(mode)) picker.value = previous.get(mode);
     else if (mode !== 'auto') picker.selectedIndex = -1;
-    choice.hidden = mode === 'auto';
-    picker.required = mode !== 'auto';
+    choice.hidden = mode === 'auto' || mode === 'mode' || (mode === 'region' && Array.from(countryList.querySelectorAll('[data-code]')).some(row => 'region:'+row.dataset.code === picker.value || picker.value.startsWith('regions:') || !picker.value));
+    smart.hidden = mode !== 'mode';
+    countries.hidden = mode !== 'region';
+    if(mode==='region'){multi.checked=picker.value.startsWith('regions:');preferred=picker.value.startsWith('regions:')?picker.value.slice(8).split(','):picker.value.startsWith('region:')?[picker.value.slice(7)]:[];updateOrder();}
+    highlightOptions();
+    picker.required = mode !== 'auto' && !choice.hidden;
     label.textContent = labels[mode] || 'مسیر دلخواه';
   }
+  function highlightOptions() {
+    for (const button of smart.querySelectorAll('[data-mode]')) button.setAttribute('aria-pressed', String(picker.value === 'mode:'+button.dataset.mode));
+    for (const button of countryList.querySelectorAll('[data-code]')) button.setAttribute('aria-pressed', String(multi.checked?preferred.includes(button.dataset.code):picker.value === 'region:'+button.dataset.code));
+  }
+  function choose(value) {
+    picker.value = value;
+    if (picker.value !== value) return;
+    editing = true;
+    document.getElementById('route-validation').textContent='';
+    previous.set(modeOf(value),value);
+    highlightOptions();
+  }
+  smart.addEventListener('click', event => {const b=event.target.closest('[data-mode]');if(b)choose('mode:'+b.dataset.mode);});
+  function updateOrder(){document.getElementById('preferred-order').textContent=multi.checked?(preferred.length?'اولویت: '+preferred.join(' ← '):'کشورها را به ترتیب اولویت انتخاب کنید.') : '';document.getElementById('clear-preferred').hidden=!multi.checked||!preferred.length;}
+  document.getElementById('clear-preferred').addEventListener('click',()=>{editing=true;preferred=[];savePreferred();});
+  function savePreferred(){
+    if(!preferred.length){picker.selectedIndex=-1;previous.delete('region');highlightOptions();updateOrder();return;}
+    const value=preferred.length===1?'region:'+preferred[0]:'regions:'+preferred.join(',');
+    if(!Array.from(picker.options).some(o=>o.value===value)){const option=new Option('کشورهای ترجیحی · '+preferred.join(', '),value);picker.add(option);lists.get('region').push(option);}
+    choose(value);updateOrder();
+  }
+  multi.addEventListener('change',()=>{editing=true;if(multi.checked){preferred=preferred.filter(c=>/^[A-Z]{2}$/.test(c));}else preferred=preferred.slice(0,1);savePreferred();});
+  countryList.addEventListener('click', event => {const b=event.target.closest('[data-code]');if(!b)return;const code=b.dataset.code;if(!multi.checked){preferred=[code];choose('region:'+code);updateOrder();return;}if(!/^[A-Z]{2}$/.test(code)){document.getElementById('route-validation').textContent='کشور نامشخص در فهرست اولویت قابل انتخاب نیست.';return;}if(preferred.includes(code))preferred=preferred.filter(c=>c!==code);else if(preferred.length<5)preferred.push(code);else{document.getElementById('route-validation').textContent='حداکثر پنج کشور قابل انتخاب است.';return;}savePreferred();});
+  document.getElementById('route-form').addEventListener('submit', event => {
+    if (event.submitter?.value === 'view') return;
+    if (picker.selectedIndex < 0) {event.preventDefault();picker.required=false;document.getElementById('route-validation').textContent='ابتدا یک مسیر را انتخاب کنید.';}
+  });
   let editing = false;
   let lastRoute = selected;
   for (const radio of radios) {
@@ -65,7 +102,7 @@
       showMode(radio.value);
     });
   }
-  picker.addEventListener('change', () => { editing = true; });
+  picker.addEventListener('change', () => { editing = true; highlightOptions(); });
   showMode(modeOf(selected));
   methods.hidden = false;
   let regions;
@@ -77,11 +114,19 @@
     }
     return value;
   }
+  const countrySearch=document.getElementById('country-search');
+  const countrySort=document.getElementById('country-sort');
+  const countryRows=Array.from(countryList.querySelectorAll('[data-code]'));
+  for(const row of countryRows){const code=row.dataset.code;row.querySelector('strong').textContent=displayRegion(code);row.querySelector('.flag').textContent=/^[A-Z]{2}$/i.test(code)?String.fromCodePoint(...Array.from(code.toUpperCase(),c=>127397+c.charCodeAt(0))):'—';}
+  function sortCountries(){const query=countrySearch.value.trim().toLowerCase();const key=countrySort.value;let shown=0;countryRows.sort((a,b)=>key==='latency'?(Number(a.dataset.latency)||Infinity)-(Number(b.dataset.latency)||Infinity):Number(b.dataset[key])-Number(a.dataset[key]));for(const row of countryRows){row.hidden=!(displayRegion(row.dataset.code)+' '+row.dataset.code).toLowerCase().includes(query);if(!row.hidden)shown++;countryList.append(row);}document.getElementById('country-empty').hidden=shown>0||!countryRows.length;}
+  countrySearch.addEventListener('input',sortCountries);countrySort.addEventListener('change',sortCountries);sortCountries();
   function routeLabel(value) {
     if (!value) return 'خودکار';
     const index = value.indexOf(':');
     const mode = index < 0 ? value : value.slice(0, index);
     const id = index < 0 ? '' : value.slice(index + 1);
+    if (mode === 'mode') return smartLabels[id] || id;
+    if(mode==='regions')return 'کشورهای ترجیحی · '+id.split(',').map(displayRegion).join(' ← ');
     return (labels[mode] || 'مسیر') + ' · ' + (mode === 'node' ? id.slice(0,10) : mode === 'region' ? displayRegion(id) : id);
   }
   function syncSelection(value) {
@@ -126,8 +171,25 @@
     $('quota-unlimited').hidden = !stats || stats.MonthlyLimit > 0;
     $('quota-progress').value = stats ? stats.MonthlyPercent : 0;
   }
+  const diagnostics=$('diagnostics-controls');
+  const run=$('run-diagnostics');
+  let diagnosticRunning=false;
+  let generation=0;
+  if(diagnostics){diagnostics.hidden=false;run.addEventListener('click', async()=>{
+    if(diagnosticRunning||!wasKnown)return;
+    diagnosticRunning=true;run.disabled=true;const token=++generation;
+    $('diagnostic-status').textContent='در حال آزمون مسیر…';$('diagnostic-results').replaceChildren();
+    try{const url=new URL('/',location.origin);url.searchParams.set('listener',live.dataset.listener);url.searchParams.set('diagnostic','1');const response=await fetch(url,{method:'POST',credentials:'same-origin',cache:'no-store'});if(token!==generation)return;if(!response.ok)throw Error(response.status===429?'آزمون‌ها محدود هستند؛ یک دقیقه بعد دوباره تلاش کنید.':'دسترسی یا اجرای آزمون ناموفق بود.');const rows=await response.json();if(token!==generation)return;
+      for(const item of rows){const row=document.createElement('div');row.className='diagnostic-row';row.dataset.ok=String(item.OK);const name=document.createElement('strong');name.textContent=(item.OK?'✓ ':'× ')+item.Name;const desc=document.createElement('small');desc.textContent=item.Detail+(item.Millis>0?' · '+item.Millis+' ms':'');row.append(name,desc);$('diagnostic-results').append(row);}$('diagnostic-status').textContent='آزمون پایان یافت.';
+    }catch(e){if(token===generation)$('diagnostic-status').textContent=e.message||'دریافت نتیجه ناموفق بود.';}finally{diagnosticRunning=false;run.disabled=!wasKnown;}
+  });}
+  function showHistory(known,history){const box=$('exit-history');box.replaceChildren();if(!known||!history?.length){const p=document.createElement('p');p.className='empty-notice';p.textContent=known?'هنوز تغییر IP ثبت نشده است.':'برای مشاهده تاریخچه حساب را تأیید کنید.';box.append(p);return;}
+    const reasons={first:'اولین خروجی ثبت‌شده',route:'انتخاب جدید پس از تغییر مسیر',fallback:'تلاش جایگزین موفق',changed:'خروجی متفاوت در اتصال جدید'};
+    for(const e of history){const row=document.createElement('div');row.className='history-row';const left=document.createElement('div');const ip=document.createElement('bdi');ip.textContent=e.IP;const detail=document.createElement('small');detail.textContent=[reasons[e.Reason]||reasons.changed,e.Protocol,displayRegion(e.Region)].filter(Boolean).join(' · ');left.append(ip,detail);const right=document.createElement('div');const latency=document.createElement('bdi');latency.textContent=e.LatencyMS>0?e.LatencyMS+' ms':'—';const time=document.createElement('time');time.dateTime=e.At;const date=new Date(e.At);time.textContent=Number.isNaN(date.getTime())?'—':new Intl.DateTimeFormat('fa-IR-u-ca-persian',{dateStyle:'short',timeStyle:'short'}).format(date);right.append(latency,time);row.append(left,right);box.append(row);}}
   function display(data) {
     const known = data.Known === true;
+    showHistory(known,data.History);
+    if(run){run.disabled=!known||diagnosticRunning;if(!known){generation++;$('diagnostic-results').replaceChildren();$('diagnostic-status').textContent='برای اجرای آزمون حساب را تأیید کنید.';}}
     const rows = known && Array.isArray(data.Exits) ? data.Exits : [];
     const count = rows.reduce((n, row) => n + (Number(row.Count) || 0), 0);
     hero.dataset.state = !known ? 'auth' : count ? 'active' : 'idle';

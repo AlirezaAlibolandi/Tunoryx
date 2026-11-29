@@ -76,6 +76,9 @@ func (p *Pool) selectConnectionLocked(ctx context.Context, id, target string, ex
 	var best *entry
 	var bestScore float64
 	var bestPreferred bool
+	regions := PreferredRegions(policy.PersonalRoute)
+	policy.preferredRegions = regions
+	bestRank := 0
 	if id != "" {
 		if _, ok := p.leases[id]; !ok {
 			return nil, netip.Addr{}
@@ -109,8 +112,12 @@ func (p *Pool) selectConnectionLocked(ctx context.Context, id, target string, ex
 		case RoutingWeightedRandom:
 			score = -math.Log(max(1e-12, rand.Float64())) * max(1e-12, score)
 		}
-		if best == nil || (preferred && !bestPreferred) || (preferred == bestPreferred && score < bestScore) {
-			best, bestScore, bestPreferred = n, score, preferred
+		rank := 0
+		if len(regions) > 0 {
+			rank = regionRank(regions, nodeRegion(n))
+		}
+		if best == nil || rank < bestRank || (rank == bestRank && ((preferred && !bestPreferred) || (preferred == bestPreferred && score < bestScore))) {
+			best, bestScore, bestPreferred, bestRank = n, score, preferred, rank
 		}
 	}
 	if best == nil {

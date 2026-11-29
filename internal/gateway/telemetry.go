@@ -18,6 +18,17 @@ var errExitChanged = errors.New("exit verification changed during dial")
 
 type connectionKey struct{}
 type connectionObserverKey struct{}
+type portalDiagnosticKey struct{}
+type fallbackKey struct{}
+
+func WithPortalDiagnostic(ctx context.Context, peer string) context.Context {
+	ctx = context.WithValue(ctx, connectionKey{}, connectionMeta{Client: peer, Kind: "diagnostic"})
+	return context.WithValue(ctx, portalDiagnosticKey{}, true)
+}
+func IsPortalDiagnostic(ctx context.Context) bool {
+	v, _ := ctx.Value(portalDiagnosticKey{}).(bool)
+	return v
+}
 
 func WithConnectionObserver(ctx context.Context, observer func(Connection)) context.Context {
 	return context.WithValue(ctx, connectionObserverKey{}, observer)
@@ -87,6 +98,9 @@ func (c *trackedConn) CloseWrite() error {
 type Connection struct {
 	ID, ProxyID, IP, Client, Kind, Destination, Protocol, Listener, Username string
 	Started                                                                  time.Time
+	Region                                                                   string
+	LatencyMS                                                                int64
+	Fallback                                                                 bool
 	Downloaded, Uploaded, DownloadRate, UploadRate                           int64
 }
 type activeConnection struct {
@@ -131,6 +145,9 @@ func (p *Pool) trackGeneration(ctx context.Context, n *entry, generation uint64,
 		p.connections = map[string]*activeConnection{}
 	}
 	p.connections[id] = a
+	a.Region = nodeRegion(n)
+	a.LatencyMS = n.latency.Milliseconds()
+	a.Fallback, _ = ctx.Value(fallbackKey{}).(bool)
 	snapshot := a.Connection
 	p.mu.Unlock()
 	if observer, ok := ctx.Value(connectionObserverKey{}).(func(Connection)); ok {
@@ -331,8 +348,8 @@ func (p *Pool) SpeedTest(ctx context.Context, id, endpoint string) error {
 
 type ClientExitView struct {
 	IP, Protocol, Region, Node string
-	LatencyMS int64
-	Count int
+	LatencyMS                  int64
+	Count                      int
 }
 
 func (p *Pool) ClientExits(listener, user, ip string) []ClientExitView {
@@ -342,21 +359,32 @@ func (p *Pool) ClientExits(listener, user, ip string) []ClientExitView {
 	indices := map[[2]string]int{}
 	for _, a := range p.connections {
 		host, _, err := net.SplitHostPort(a.Client)
-		if err != nil { continue }
+		if err != nil {
+			continue
+		}
 		addr, err := netip.ParseAddr(host)
-		if err != nil || addr.WithZone("").Unmap().String() != ip || a.Listener != listener || a.Username != user { continue }
-		key := [2]string{a.ProxyID,a.IP}
-		if i, ok := indices[key]; ok { out[i].Count++; continue }
-		view := ClientExitView{IP:a.IP,Protocol:a.Protocol,Node:a.ProxyID[:min(10,len(a.ProxyID))],Count:1}
+		if err != nil || addr.WithZone("").Unmap().String() != ip || a.Listener != listener || a.Username != user || a.Kind == "diagnostic" {
+			continue
+		}
+		key := [2]string{a.ProxyID, a.IP}
+		if i, ok := indices[key]; ok {
+			out[i].Count++
+			continue
+		}
+		view := ClientExitView{IP: a.IP, Protocol: a.Protocol, Node: a.ProxyID[:min(10, len(a.ProxyID))], Count: 1}
 		if n := p.nodes[a.ProxyID]; n != nil {
 			view.Region = nodeRegion(n)
-			if n.ip.String() == a.IP { view.LatencyMS = n.latency.Milliseconds() }
+			if n.ip.String() == a.IP {
+				view.LatencyMS = n.latency.Milliseconds()
+			}
 		}
 		indices[key] = len(out)
-		out = append(out,view)
+		out = append(out, view)
 	}
-	sort.Slice(out,func(i,j int) bool {
-		if out[i].IP == out[j].IP { return out[i].Node < out[j].Node }
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].IP == out[j].IP {
+			return out[i].Node < out[j].Node
+		}
 		return out[i].IP < out[j].IP
 	})
 	return out

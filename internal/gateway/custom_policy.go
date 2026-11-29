@@ -15,24 +15,25 @@ import (
 )
 
 type Policy struct {
-	PersonalRoute string `json:"-"`
-	Mode          string          `json:"mode"`
-	MaxPerIP      int             `json:"maxPerIP"`
-	IdleSeconds   int             `json:"idleSeconds"`
-	StickyKey     string          `json:"stickyKey"`
-	ReuseSeconds  int             `json:"reuseSeconds"`
-	StickySeconds int             `json:"stickySeconds"`
-	MaxLatencyMS  int             `json:"maxLatencyMS"`
-	MinMbps       float64         `json:"minMbps"`
-	Protocols     []string        `json:"protocols"`
-	AllowIPs      []string        `json:"allowIPs"`
-	DenyIPs       []string        `json:"denyIPs"`
-	Sources       []string        `json:"sources"`
-	Weights       [6]int          `json:"weights"`
-	AllowedIDs    map[string]bool `json:"-"`
-	SourceFilters []SourceFilter  `json:"-"`
-	Scope         string          `json:"-"`
-	Identity      string          `json:"-"`
+	preferredRegions []string
+	PersonalRoute    string          `json:"-"`
+	Mode             string          `json:"mode"`
+	MaxPerIP         int             `json:"maxPerIP"`
+	IdleSeconds      int             `json:"idleSeconds"`
+	StickyKey        string          `json:"stickyKey"`
+	ReuseSeconds     int             `json:"reuseSeconds"`
+	StickySeconds    int             `json:"stickySeconds"`
+	MaxLatencyMS     int             `json:"maxLatencyMS"`
+	MinMbps          float64         `json:"minMbps"`
+	Protocols        []string        `json:"protocols"`
+	AllowIPs         []string        `json:"allowIPs"`
+	DenyIPs          []string        `json:"denyIPs"`
+	Sources          []string        `json:"sources"`
+	Weights          [6]int          `json:"weights"`
+	AllowedIDs       map[string]bool `json:"-"`
+	SourceFilters    []SourceFilter  `json:"-"`
+	Scope            string          `json:"-"`
+	Identity         string          `json:"-"`
 }
 
 func DefaultPolicy() Policy {
@@ -117,8 +118,53 @@ func (f SourceFilter) matches(n *entry, id string) bool {
 	}
 	return true
 }
+func PersonalRoutingMode(route string) string {
+	mode, ok := strings.CutPrefix(route, "mode:")
+	if !ok {
+		return ""
+	}
+	switch mode {
+	case RoutingBalanced, RoutingFastest, RoutingLatency, RoutingReliable, RoutingSticky:
+		return mode
+	}
+	return ""
+}
+func PreferredRegions(route string) []string {
+	value, ok := strings.CutPrefix(route, "regions:")
+	if !ok {
+		return nil
+	}
+	regions := strings.Split(value, ",")
+	if len(regions) < 2 || len(regions) > 5 {
+		return nil
+	}
+	seen := map[string]bool{}
+	for _, r := range regions {
+		if len(r) != 2 || r[0] < 'A' || r[0] > 'Z' || r[1] < 'A' || r[1] > 'Z' || seen[r] {
+			return nil
+		}
+		seen[r] = true
+	}
+	return regions
+}
+func regionRank(regions []string, region string) int {
+	for i, r := range regions {
+		if r == region {
+			return i
+		}
+	}
+	return -1
+}
 func (v Policy) eligible(n *entry, id string) bool {
-	if route := v.PersonalRoute; route != "" && route != "node:"+id && route != "proto:"+n.node.Type && route != "region:"+nodeRegion(n) {
+	if route := v.PersonalRoute; strings.HasPrefix(route, "regions:") {
+		regions := v.preferredRegions
+		if regions == nil {
+			regions = PreferredRegions(route)
+		}
+		if regionRank(regions, nodeRegion(n)) < 0 {
+			return false
+		}
+	} else if route != "" && PersonalRoutingMode(route) == "" && route != "node:"+id && route != "proto:"+n.node.Type && route != "region:"+nodeRegion(n) {
 		return false
 	}
 	if v.SourceFilters != nil {
@@ -363,8 +409,10 @@ func WithConnectionIdentity(ctx context.Context, listener, username string) cont
 }
 
 func nodeRegion(n *entry) string {
- if n.node.Country != "" { return n.node.Country }
- host := n.node.Host
+	if n.node.Country != "" {
+		return n.node.Country
+	}
+	host := n.node.Host
 	host = strings.TrimSuffix(strings.ToLower(host), ".")
 	index := strings.LastIndexByte(host, '.')
 	if index >= 0 {

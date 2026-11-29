@@ -47,7 +47,7 @@ function adminRoutePanel(ip='') {
       return label;
     }
     for (const t of targets) account.add(new Option(t.Label, t.Key));
-    for (const [value,label] of [['','خودکار'],['region','کشور'],['proto','پروتکل'],['node','کانفیگ مشخص']]) mode.add(new Option(label,value));
+    for (const [value,label] of [['','خودکار'],['mode','حالت هوشمند'],['region','کشور'],['proto','پروتکل'],['node','کانفیگ مشخص']]) mode.add(new Option(label,value));
     const details = labeled('مسیر',route);
     function refreshOptions() {
       details.hidden = !mode.value;
@@ -63,11 +63,12 @@ function adminRoutePanel(ip='') {
     }
     function loadTarget() {
       const value = targets[account.selectedIndex].Route;
-      mode.value = value.split(':')[0];
+      mode.value = value.startsWith('regions:')?'region':value.split(':')[0];
       refreshOptions();
       if (value && !Array.from(route.options).some(o=>o.value===value)) {
-        const missing = new Option('مسیر ذخیره‌شده فعلاً در دسترس نیست',value);
-        missing.disabled = true;
+        const multi=value.startsWith('regions:');
+        const missing = new Option(multi?'کشورهای ترجیحی · '+value.slice(8):'مسیر ذخیره‌شده فعلاً در دسترس نیست',value);
+        missing.disabled = !multi;
         route.add(missing);
       }
       route.value = value;

@@ -50,6 +50,8 @@
               <p id="quota-unlimited" {{with .Live.Stats}}{{if .MonthlyLimit}}hidden{{end}}{{else}}hidden{{end}}>برای IP سقف ماهانه تنظیم نشده است.</p>
             </div>
           </article>
+          <article class="card diagnostics"><div class="section-heading"><h2>سلامت اتصال</h2><span class="subtle-tag">آزمون سرور</span></div><p>DNS میزبان، اتصال HTTPS و IP مشاهده‌شده، TCP تلگرام و نمونه دانلود 256 KiB از مسیر انتخابی شما بررسی می‌شوند. این تست، اتصال واقعی مرورگر یا گوشی به مقصد را تضمین نمی‌کند و ترافیک آن محاسبه می‌شود.</p>
+            {{if .Proxy}}<p class="info-note">برای اجرای آزمون از صفحه مستقیم پنل کاربر در آدرس داشبورد استفاده کنید.</p>{{else}}<div id="diagnostics-controls" hidden><button type="button" id="run-diagnostics" class="primary" {{if not .Live.Known}}disabled{{end}}>اجرای آزمون سلامت</button><p id="diagnostic-status" role="status" aria-live="polite"></p><div id="diagnostic-results" class="diagnostic-results" aria-live="polite"></div></div>{{end}}</article>
         </section>
         <section id="route-settings" class="tab-panel" aria-labelledby="route-title">
           <div class="section-intro"><h2 id="route-title">مسیر اتصال</h2><p>روش انتخاب مسیر و خروجی‌های فعال این ورودی</p></div>
@@ -62,16 +64,34 @@
             <form method="post" action="{{if .Proxy}}/{{else}}/?listener={{.Listener}}{{end}}" id="route-form">
               <fieldset id="methods" hidden><legend>روش انتخاب پروکسی</legend><div class="methods">
                 <label><input type="radio" name="method" value="auto"><span>خودکار<small>انتخاب مسیر سالم توسط موتور</small></span></label>
+                <label><input type="radio" name="method" value="mode"><span>حالت هوشمند<small>سرعت، تأخیر، پایداری یا حفظ IP</small></span></label>
                 <label><input type="radio" name="method" value="region"><span>کشور<small>انتخاب موقعیت خروجی</small></span></label>
                 <label><input type="radio" name="method" value="proto"><span>پروتکل<small>انتخاب نوع اتصال</small></span></label>
                 <label><input type="radio" name="method" value="node"><span>کانفیگ مشخص<small>انتخاب یک پروکسی</small></span></label>
               </div></fieldset>
               <div id="route-choice"><label for="route">مسیر دلخواه</label><select id="route" name="route"><option value="">انتخاب خودکار</option>{{range $group,$items := .Groups}}<optgroup label="{{$group}}">{{range $items}}<option value="{{.Value}}" {{if eq .Value $.Selected}}selected{{end}}>{{.Label}}</option>{{end}}</optgroup>{{end}}</select></div>
+              <div id="smart-modes" hidden class="smart-options" aria-label="حالت اتصال">
+                <p class="info-note">اگر مدیر پروفایل صریح یا مسیریابی انحصاری تعیین کرده باشد، همان سیاست اعمال می‌شود. حفظ IP به معنی تضمین IP ثابت نیست.</p>
+                <div class="smart-list">
+                  <button type="button" data-mode="balanced"><span>متعادل <small dir="ltr">Smart Balanced</small></span><small>تعادل کیفیت و سرعت</small></button>
+                  <button type="button" data-mode="fastest"><span>سرعت بالا <small dir="ltr">Fastest</small></span><small>اولویت مسیرهای سریع‌تر</small></button>
+                  <button type="button" data-mode="latency"><span>کمترین تأخیر <small dir="ltr">Lowest Latency</small></span><small>مناسب ارتباط تعاملی</small></button>
+                  <button type="button" data-mode="reliable"><span>بیشترین پایداری <small dir="ltr">Most Reliable</small></span><small>اولویت مسیرهای موفق</small></button>
+                  <button type="button" data-mode="sticky"><span>حفظ IP <small dir="ltr">Sticky Client</small></span><small>ترجیح خروجی قبلی</small></button>
+                </div>
+              </div>
+              <div id="country-picker" hidden>
+                <p class="info-note">کیفیت ثبت‌شده در مخزن سالم سرور؛ در دسترس بودن برای حساب شما به محدودیت مدیر، مقصد و ظرفیت وابسته است. موقعیت بر اساس اطلاعات کانفیگ است و لزوماً موقعیت IP خروجی نیست.</p>
+                <label class="multi-country-toggle"><input id="country-multi" type="checkbox"> انتخاب چند کشور با اولویت (حداکثر ۵)</label><div class="preferred-summary"><p id="preferred-order" aria-live="polite"></p><button id="clear-preferred" type="button" hidden>پاک کردن انتخاب</button></div><div class="country-tools"><label>جست‌وجوی کشور<input id="country-search" type="search" placeholder="نام یا کد کشور"></label><label>ترتیب نمایش<select id="country-sort"><option value="latency">کمترین میانگین تأخیر</option><option value="count">بیشترین کانفیگ سالم</option><option value="unique">بیشترین IP یکتا</option></select></label></div>
+                <div id="country-list" class="country-list">{{range .Countries}}<button class="country-row" type="button" data-code="{{.Code}}" data-count="{{.Count}}" data-unique="{{.Unique}}" data-latency="{{.Latency}}"><span class="country-name"><bdi class="flag">{{.Code}}</bdi><strong>{{.Code}}</strong></span><small>{{.Count}} سالم · {{.Unique}} IP یکتا</small><bdi>{{if .Latency}}{{.Latency}} ms{{else}}—{{end}}</bdi></button>{{else}}<p>کشور سالمی ثبت نشده است.</p>{{end}}</div>
+                <p id="country-empty" hidden>کشوری با این نام پیدا نشد.</p>
+              </div>
               {{if not .Groups}}<small>در حال حاضر مسیر سالمی برای انتخاب دستی موجود نیست.</small>{{end}}
               {{if .NeedsAuth}}<div class="auth-fields"><h3>تأیید حساب پروکسی</h3><p>برای ذخیره مسیر یا مشاهده وضعیت، مشخصات پروکسی این ورودی را وارد کنید.</p><div class="fields"><label>نام کاربری<input name="username" required dir="ltr" autocomplete="username"></label><label>رمز پروکسی<input type="password" name="password" required dir="ltr" autocomplete="current-password"></label></div></div>{{end}}
-              <div class="form-actions">{{if .NeedsAuth}}<button type="submit" name="action" value="view" formnovalidate>نمایش وضعیت</button>{{end}}<button type="submit" class="primary">ذخیره مسیر</button></div>{{if .Message}}<p id="route-message" class="message" role="status">{{.Message}}</p>{{end}}
+              <p id="route-validation" role="status"></p><div class="form-actions">{{if .NeedsAuth}}<button type="submit" name="action" value="view" formnovalidate>نمایش وضعیت</button>{{end}}<button type="submit" class="primary">ذخیره مسیر</button></div>{{if .Message}}<p id="route-message" class="message" role="status">{{.Message}}</p>{{end}}
             </form>
           </article>
+          <article class="card"><div class="section-heading"><h2>تاریخچه IP خروجی</h2><span class="subtle-tag">۵۰ تغییر اخیر</span></div><p>خروجی‌های مشاهده‌شده هنگام برقراری تونل جدید؛ چند تونل می‌توانند هم‌زمان خروجی متفاوت داشته باشند.</p><div id="exit-history" class="exit-history">{{if .Live.Known}}{{range .Live.History}}<div class="history-row"><div><bdi>{{.IP}}</bdi><small>{{.Label}} · {{.Protocol}} · {{.Region}}</small></div><div><bdi>{{if .LatencyMS}}{{.LatencyMS}} ms{{else}}—{{end}}</bdi><time datetime="{{.At.Format "2006-01-02T15:04:05Z07:00"}}">{{.At.Format "2006-01-02 15:04 UTC"}}</time></div></div>{{else}}<p class="empty-notice">هنوز تغییر IP ثبت نشده است.</p>{{end}}{{else}}<p class="empty-notice">برای مشاهده تاریخچه حساب را تأیید کنید.</p>{{end}}</div></article>
         </section>
         <section id="usage" class="tab-panel" aria-labelledby="usage-title">
           <div class="section-intro"><h2 id="usage-title">مصرف ترافیک</h2><p>آمار تجمیعی تمام اتصال‌های ثبت‌شده برای IP دستگاه</p></div>

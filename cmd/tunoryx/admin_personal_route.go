@@ -35,11 +35,17 @@ func (m *customization) routeTargets(ip string) []adminRouteTarget {
 	}
 	v := m.current.Load()
 	for _, l := range v.Listeners {
-		if !l.Enabled { continue }
-		if !l.Auth && ip != "" { add(l.ID, l.Name, "") }
+		if !l.Enabled {
+			continue
+		}
+		if !l.Auth && ip != "" {
+			add(l.ID, l.Name, "")
+		}
 		if l.Auth && ip == "" {
 			for _, u := range v.Users {
-				if activeUser(u) && slices.Contains(l.Users, u.Username) { add(l.ID, l.Name, u.Username) }
+				if activeUser(u) && slices.Contains(l.Users, u.Username) {
+					add(l.ID, l.Name, u.Username)
+				}
 			}
 		}
 	}
@@ -58,10 +64,13 @@ func (m *customization) adminPersonalRoute(w http.ResponseWriter, r *http.Reques
 		respond(w, map[string]any{"targets": targets, "groups": groups})
 		return
 	}
-	var input struct { Key string; Route *string }
+	var input struct {
+		Key   string
+		Route *string
+	}
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2048))
 	dec.DisallowUnknownFields()
-	if dec.Decode(&input) != nil || !errors.Is(dec.Decode(new(any)), io.EOF) || input.Route == nil || !options[*input.Route] {
+	if dec.Decode(&input) != nil || !errors.Is(dec.Decode(new(any)), io.EOF) || input.Route == nil || !validPortalRoute(*input.Route, options) {
 		http.Error(w, "انتخاب معتبر نیست؛ فهرست مسیرها را دوباره باز کنید.", http.StatusBadRequest)
 		return
 	}

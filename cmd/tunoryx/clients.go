@@ -52,27 +52,30 @@ type clientRecord struct {
 	FirstSeen time.Time    `json:"firstSeen"`
 	LastSeen  time.Time    `json:"lastSeen"`
 	trafficCounter
-	Attempts    int64                     `json:"attempts"`
-	Established int64                     `json:"established"`
-	Failed      int64                     `json:"failed"`
-	Hours       map[string]trafficCounter `json:"hours"`
-	Days        map[string]trafficCounter `json:"days"`
-	Exits       map[string]clientExit     `json:"exits"`
+	Attempts     int64                        `json:"attempts"`
+	Established  int64                        `json:"established"`
+	Failed       int64                        `json:"failed"`
+	Hours        map[string]trafficCounter    `json:"hours"`
+	Days         map[string]trafficCounter    `json:"days"`
+	Exits        map[string]clientExit        `json:"exits"`
+	RouteHistory map[string][]portalExitEvent `json:"routeHistory,omitempty"`
 }
 type clientDisk struct {
-	Routes map[string]string `json:"personalRoutes,omitempty"`
+	Routes    map[string]string        `json:"personalRoutes,omitempty"`
 	Admission string                   `json:"admission"`
 	Groups    []clientGroup            `json:"groups"`
 	Clients   map[string]*clientRecord `json:"clients"`
 }
 type clientSession struct {
-	routeKey string
-	manager     *clientManager
-	ip, exit    string
-	ctx         context.Context
-	cancel      context.CancelFunc
-	policy      clientPolicy
-	established bool
+	routeKey      string
+	selectedRoute string
+	diagnostic    bool
+	manager       *clientManager
+	ip, exit      string
+	ctx           context.Context
+	cancel        context.CancelFunc
+	policy        clientPolicy
+	established   bool
 }
 type clientRuntime struct {
 	sessions         map[*clientSession]bool
@@ -287,6 +290,9 @@ func (s *clientSession) connect(c gateway.Connection) {
 	v.LastListener = c.Listener
 	v.LastSeen = time.Now().UTC()
 	r.Exits[s.exit] = v
+	if !s.diagnostic {
+		recordPortalExit(r, s.routeKey, s.selectedRoute, c)
+	}
 	m.revision++
 }
 func (s *clientSession) finish() {
@@ -814,6 +820,7 @@ func (c *customization) clientRoutes(mux *http.ServeMux) {
 		v.Hours = map[string]trafficCounter{}
 		v.Days = map[string]trafficCounter{}
 		v.Exits = map[string]clientExit{}
+		v.RouteHistory = nil
 		m.revision++
 		if e := m.persistLocked(); e != nil {
 			*v = old

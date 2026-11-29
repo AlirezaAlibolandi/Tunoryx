@@ -9,7 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
- "net/url"
+	"net/url"
 	"runtime"
 	"strings"
 	"sync"
@@ -115,7 +115,7 @@ func (p *Pool) ImportFiltered(text string, ids map[string]bool, limit int, proto
 	return p.importFiltered(text, ids, limit, protocols, nil)
 }
 func (p *Pool) ImportSummary(text string) (added, rejected, duplicates int, err error) {
-	added, rejected, err = p.importFiltered(text,nil,0,nil,&duplicates)
+	added, rejected, err = p.importFiltered(text, nil, 0, nil, &duplicates)
 	return
 }
 func (p *Pool) importFiltered(text string, ids map[string]bool, limit int, protocols []string, duplicates *int) (int, int, error) {
@@ -206,7 +206,9 @@ func (p *Pool) importFiltered(text string, ids map[string]bool, limit int, proto
 				ids[id] = true
 			}
 			if p.nodes[id] != nil || pending[id] != nil {
-				if duplicates != nil { (*duplicates)++ }
+				if duplicates != nil {
+					(*duplicates)++
+				}
 				continue
 			}
 			if len(p.nodes)+len(pending) >= 100000 {
@@ -445,7 +447,7 @@ func (p *Pool) Connect(ctx context.Context, target string) (net.Conn, func(), er
 			lastErr = errors.New("exit verification changed during dial")
 			continue
 		}
-		tracked, done, err := p.trackGeneration(ctx, n, generation, ip, target, c, release)
+		tracked, done, err := p.trackGeneration(context.WithValue(ctx, fallbackKey{}, len(tried) > 1), n, generation, ip, target, c, release)
 		if errors.Is(err, errExitChanged) {
 			lastErr = err
 			continue

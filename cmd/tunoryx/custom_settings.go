@@ -78,15 +78,15 @@ type sourcePolicy struct {
 func defaultSourcePolicy() sourcePolicy { return sourcePolicy{AutoRefresh: true, IntervalMinutes: 60} }
 
 type customConfig struct {
-	PresetsRemoved bool `json:"presetsRemoved"`
-	Version   int                      `json:"version"`
-	Profiles  []customProfile          `json:"profiles"`
-	Listeners []customListener         `json:"listeners"`
-	Users     []customUser             `json:"users"`
-	Rules     []customRule             `json:"rules"`
-	Health    gateway.HealthSettings   `json:"health"`
-	Resources gateway.ResourceSettings `json:"resources"`
-	Sources   map[string]sourcePolicy  `json:"sources"`
+	PresetsRemoved bool                     `json:"presetsRemoved"`
+	Version        int                      `json:"version"`
+	Profiles       []customProfile          `json:"profiles"`
+	Listeners      []customListener         `json:"listeners"`
+	Users          []customUser             `json:"users"`
+	Rules          []customRule             `json:"rules"`
+	Health         gateway.HealthSettings   `json:"health"`
+	Resources      gateway.ResourceSettings `json:"resources"`
+	Sources        map[string]sourcePolicy  `json:"sources"`
 }
 type managedListener struct {
 	listener net.Listener
@@ -143,13 +143,19 @@ func removeLegacyPresets(v *customConfig) map[string]bool {
 		return false
 	})
 	for i, user := range v.Users {
-		if removed[user.Profile] { v.Users[i].Profile = "" }
+		if removed[user.Profile] {
+			v.Users[i].Profile = ""
+		}
 	}
 	for i, listener := range v.Listeners {
-		if removed[listener.Profile] { v.Listeners[i].Profile = "" }
+		if removed[listener.Profile] {
+			v.Listeners[i].Profile = ""
+		}
 	}
 	for i, rule := range v.Rules {
-		if removed[rule.Profile] { v.Rules[i].Profile = "" }
+		if removed[rule.Profile] {
+			v.Rules[i].Profile = ""
+		}
 	}
 	v.PresetsRemoved = true
 	return removed
@@ -297,7 +303,9 @@ func newCustomization(ctx context.Context, dir string, p *gateway.Pool, s *sourc
 	}
 	if !v.PresetsRemoved {
 		removed := removeLegacyPresets(&v)
-		if e = m.validate(v); e != nil { return nil, e }
+		if e = m.validate(v); e != nil {
+			return nil, e
+		}
 		for _, record := range m.clients.disk.Clients {
 			if removed[record.Policy.Profile] {
 				record.Policy.Profile = ""
@@ -310,8 +318,12 @@ func newCustomization(ctx context.Context, dir string, p *gateway.Pool, s *sourc
 				m.clients.revision++
 			}
 		}
-		if e = m.clients.flush(); e != nil { return nil, e }
-		if e = m.save(v); e != nil { return nil, e }
+		if e = m.clients.flush(); e != nil {
+			return nil, e
+		}
+		if e = m.save(v); e != nil {
+			return nil, e
+		}
 	}
 	if e = m.validate(v); e != nil {
 		return nil, e
@@ -538,7 +550,7 @@ func (m *customization) prepare(v *customConfig, listener, profile string, limit
 			session.finish()
 		}
 	}()
-	p, _, e := m.decision(v, listener, profile, user, target, gateway.ClientAddress(ctx))
+	p, rule, e := m.decision(v, listener, profile, user, target, gateway.ClientAddress(ctx))
 	if e != nil {
 		return ctx, nil, e
 	}
@@ -546,7 +558,22 @@ func (m *customization) prepare(v *customConfig, listener, profile string, limit
 		m.clients.mu.Lock()
 		session.routeKey = routeKey(listener, user, gateway.ClientAddress(ctx))
 		p.PersonalRoute = m.clients.disk.Routes[session.routeKey]
+		session.selectedRoute = p.PersonalRoute
 		m.clients.mu.Unlock()
+		mode := gateway.PersonalRoutingMode(p.PersonalRoute)
+		explicit := profile != "" || rule != ""
+		if listener != "primary" {
+			for _, u := range v.Users {
+				if u.Username == user && activeUser(u) && u.Profile != "" {
+					explicit = true
+					break
+				}
+			}
+		}
+		if mode != "" && !explicit && p.Mode != gateway.RoutingUnique {
+			p.Mode = mode
+		}
+		session.diagnostic = gateway.IsPortalDiagnostic(ctx)
 	}
 	key := "listener:" + listener
 	ukey := "user:" + user

@@ -85,10 +85,11 @@ func portalStatsFor(s clientSummary) *portalStats {
 }
 
 type usageLive struct {
-	Known bool
-	Route string
-	Exits []gateway.ClientExitView
-	Stats *portalStats
+	Known   bool
+	Route   string
+	Exits   []gateway.ClientExitView
+	Stats   *portalStats
+	History []portalExitEvent
 }
 
 func (v usageLive) TunnelCount() int {
@@ -121,6 +122,10 @@ func (v usageLive) RouteLabel() string {
 	}
 	kind, value, _ := strings.Cut(v.Route, ":")
 	switch kind {
+	case "mode":
+		return portalModeLabel(value)
+	case "regions":
+		return "کشورهای ترجیحی · " + value
 	case "region":
 		return "کشور · " + value
 	case "proto":
@@ -141,6 +146,7 @@ func (m *customization) liveUsage(ip, listener, user string, known bool) usageLi
 	view.Route = m.clients.disk.Routes[routeKey(listener, user, ip)]
 	if record := m.clients.disk.Clients[ip]; record != nil {
 		view.Stats = portalStatsFor(m.clients.summary(record))
+		view.History = append([]portalExitEvent(nil), record.RouteHistory[routeKey(listener, user, ip)]...)
 	}
 	m.clients.mu.Unlock()
 	view.Exits = m.pool.ClientExits(listener, user, ip)
