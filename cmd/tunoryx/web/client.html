@@ -9,7 +9,7 @@
 </head>
 <body>
   <header class="topbar"><div class="shell bar">
-    <a class="brand" dir="ltr" href="{{if .Proxy}}/{{else}}/?listener={{.Listener}}{{end}}" aria-label="Tunoryx">{{if not .Proxy}}<img src="/assets/logo.png" alt="" width="36" height="36">{{end}}<span>tunory<span class="mint">x</span><small>ADAPTIVE PROXY ENGINE</small></span></a>
+    <a class="brand repo-brand" dir="ltr" href="https://github.com/AlirezaAlibolandi/Tunoryx" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer" aria-label="تونوریکس در گیت‌هاب">{{if not .Proxy}}<img src="/assets/logo.png" alt="" width="36" height="36">{{end}}<span>tunory<span class="mint">x</span><small>ADAPTIVE PROXY ENGINE</small></span></a>
     <div class="header-actions">{{if .Login}}<a class="admin-link" href="{{.Login}}">پنل مدیریت</a>{{end}}<a class="icon-button" aria-label="تازه‌سازی صفحه" title="تازه‌سازی صفحه" href="{{if .Proxy}}/{{else}}/?listener={{.Listener}}{{end}}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M19.5 11a7.5 7.5 0 1 0-1.8 6.2"/></svg></a></div>
   </div></header>
   <div class="shell portal">
@@ -18,6 +18,7 @@
         <a href="#home" data-tab="home"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 10 9-7 9 7v10H3zM9 20v-7h6v7"/></svg><span>خانه</span></a>
         <a href="#route-settings" data-tab="route-settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="6" r="2"/><circle cx="19" cy="18" r="2"/><path d="M7 6h9a4 4 0 0 1 0 8H8a2 2 0 0 0 0 4h9"/></svg><span>مسیر اتصال</span></a>
         <a href="#usage" data-tab="usage"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10m8 10V4m8 16v-7M2 20h20"/></svg><span>مصرف</span></a>
+        <a href="#health" data-tab="health" aria-label="سلامت اتصال"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg><span class="nav-health-label">سلامت<span class="nav-health-full"> اتصال</span></span></a>
         <a href="#account" data-tab="account"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21v-2a8 8 0 0 1 16 0v2"/></svg><span>حساب</span></a>
       </nav>
       <div class="nav-note"><span class="eyebrow">پنل شخصی</span><bdi>{{.IP}}</bdi><small>اطلاعات ترافیک براساس IP ورودی است.</small></div>
@@ -49,18 +50,6 @@
               <div id="quota-limited" {{with .Live.Stats}}{{if not .MonthlyLimit}}hidden{{end}}{{else}}hidden{{end}}><progress id="quota-progress" max="100" value="{{with .Live.Stats}}{{.MonthlyPercent}}{{else}}0{{end}}" aria-label="درصد سهمیه ماهانه مصرف‌شده"></progress><div class="quota-label"><span><bdi data-stat="MonthlyRemaining">{{with .Live.Stats}}{{volume .MonthlyRemaining}}{{end}}</bdi> باقی‌مانده</span><span>از <bdi data-stat="MonthlyLimit">{{with .Live.Stats}}{{volume .MonthlyLimit}}{{end}}</bdi></span></div></div>
               <p id="quota-unlimited" {{with .Live.Stats}}{{if .MonthlyLimit}}hidden{{end}}{{else}}hidden{{end}}>برای IP سقف ماهانه تنظیم نشده است.</p>
             </div>
-          </article>
-          <article class="card diagnostics" id="diagnostics-card" data-state="idle">
-            <div class="section-heading"><h2>سلامت اتصال</h2><span class="subtle-tag">آزمون از سرور</span></div>
-            <div class="diagnostic-hero"><div class="diagnostic-symbol" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg></div><div class="diagnostic-intro"><h3 id="diagnostic-title">کیفیت مسیر را بررسی کنید</h3><p id="diagnostic-status" role="status" aria-live="polite">آزمون دسترسی و سرعت مسیر انتخابی شما.</p></div></div>
-            {{if .Proxy}}<p class="info-note">آزمون از صفحه مستقیم پنل کاربر قابل اجراست.</p>{{else}}
-            <div id="diagnostics-controls" hidden>
-              <div class="diagnostic-progress" id="diagnostic-progress-wrap" hidden><div class="section-heading"><small>پیشرفت آزمون</small><bdi id="diagnostic-count">۰ از ۶</bdi></div><progress id="diagnostic-progress" max="6" value="0" aria-label="پیشرفت آزمون سلامت"></progress></div>
-              <div class="diagnostic-summary" id="diagnostic-summary" hidden><div><small>موفق</small><strong id="diagnostic-passed">۰</strong></div><div><small>ناموفق</small><strong id="diagnostic-failed">۰</strong></div><div><small>مدت آزمون</small><strong id="diagnostic-duration">—</strong></div></div>
-              <div id="diagnostic-results" class="diagnostic-results" aria-label="نتایج آزمون"></div>
-              <div class="diagnostic-actions"><button type="button" id="run-diagnostics" class="primary" {{if not .Live.Known}}disabled{{end}}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg><span id="diagnostic-button-text">شروع آزمون</span></button><small id="diagnostic-last"></small></div>
-            </div>{{end}}
-            <details class="diagnostic-about"><summary>درباره آزمون</summary><p>DNS میزبان، HTTPS و IP خروجی، اتصال TCP تلگرام و نمونه دانلود ۲۵۶ KiB بررسی می‌شوند. آزمون از سرور و از مسیر مجاز کاربر انجام می‌شود، نه از گوشی؛ ترافیک آن نیز محاسبه می‌شود.</p></details>
           </article>
         </section>
         <section id="route-settings" class="tab-panel" aria-labelledby="route-title">
@@ -108,13 +97,28 @@
           <div class="empty-notice" id="usage-empty" {{if .Live.Stats}}hidden{{end}}>آمار مصرف هنوز در دسترس نیست.</div>
           <div data-stats {{if not .Live.Stats}}hidden{{end}} class="stack"><article class="card"><div class="section-heading"><h2>مصرف کل</h2><span class="subtle-tag">از ابتدا</span></div><strong class="big-number" dir="ltr" data-stat="Total">{{with .Live.Stats}}{{volume .Total}}{{end}}</strong><dl class="data-list"><div><dt>دانلود کل</dt><dd data-stat="Downloaded">{{with .Live.Stats}}{{volume .Downloaded}}{{end}}</dd></div><div><dt>آپلود کل</dt><dd data-stat="Uploaded">{{with .Live.Stats}}{{volume .Uploaded}}{{end}}</dd></div><div><dt>مصرف امروز</dt><dd data-stat="Today">{{with .Live.Stats}}{{volume .Today}}{{end}}</dd></div><div><dt>مصرف ماه جاری</dt><dd data-stat="Month">{{with .Live.Stats}}{{volume .Month}}{{end}}</dd></div><div><dt>اتصال‌های ثبت‌شده به‌عنوان فعال برای IP</dt><dd data-stat="Active">{{with .Live.Stats}}{{.Active}}{{end}}</dd></div></dl></article></div>
         </section>
+        <section id="health" class="tab-panel" aria-labelledby="health-title">
+          <div class="section-intro"><h2 id="health-title">سلامت اتصال</h2><p>بررسی دسترسی، کیفیت مسیر خروجی و سرعت اتصال</p></div>
+          <article class="card diagnostics" id="diagnostics-card" data-state="idle">
+            <div class="section-heading"><h2>آزمون کیفیت مسیر</h2><span class="subtle-tag">آزمون از سرور</span></div>
+            <div class="diagnostic-hero"><div class="diagnostic-symbol" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg></div><div class="diagnostic-intro"><h3 id="diagnostic-title">کیفیت مسیر را بررسی کنید</h3><p id="diagnostic-status" role="status" aria-live="polite">آزمون دسترسی و سرعت مسیر انتخابی شما.</p></div></div>
+            {{if .Proxy}}<p class="info-note">آزمون از صفحه مستقیم پنل کاربر قابل اجراست.</p>{{else}}
+            <div id="diagnostics-controls" hidden>
+              <div class="diagnostic-progress" id="diagnostic-progress-wrap" hidden><div class="section-heading"><small>پیشرفت آزمون</small><bdi id="diagnostic-count">۰ از ۶</bdi></div><progress id="diagnostic-progress" max="6" value="0" aria-label="پیشرفت آزمون سلامت"></progress></div>
+              <div class="diagnostic-summary" id="diagnostic-summary" hidden><div><small>موفق</small><strong id="diagnostic-passed">۰</strong></div><div><small>ناموفق</small><strong id="diagnostic-failed">۰</strong></div><div><small>مدت آزمون</small><strong id="diagnostic-duration">—</strong></div></div>
+              <div id="diagnostic-results" class="diagnostic-results" aria-label="نتایج آزمون"></div>
+              <div class="diagnostic-actions"><button type="button" id="run-diagnostics" class="primary" {{if not .Live.Known}}disabled{{end}}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg><span id="diagnostic-button-text">شروع آزمون</span></button><small id="diagnostic-last"></small></div>
+            </div>{{end}}
+            <details class="diagnostic-about"><summary>درباره آزمون</summary><p>DNS میزبان، HTTPS و IP خروجی، اتصال TCP تلگرام و نمونه دانلود ۲۵۶ KiB بررسی می‌شوند. آزمون از سرور و از مسیر مجاز کاربر انجام می‌شود، نه از گوشی؛ ترافیک آن نیز محاسبه می‌شود.</p></details>
+          </article>
+        </section>
         <section id="account" class="tab-panel" aria-labelledby="account-title">
           <div class="section-intro"><h2 id="account-title">حساب و دستگاه</h2><p>مشخصات دسترسی فعلی شما</p></div>
           <article class="card"><div class="account-heading"><div class="country-symbol"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/></svg></div><div><h2>دستگاه فعلی</h2><bdi>{{.IP}}</bdi></div></div><dl class="data-list"><div><dt>ورودی</dt><dd>{{.Listener}}</dd></div><div><dt>وضعیت مشاهده مسیر</dt><dd id="account-status">{{if .Live.Known}}در دسترس{{else}}نیاز به تأیید{{end}}</dd></div><div><dt>مبنای آمار</dt><dd>IP ورودی</dd></div><div><dt>نوع دسترسی</dt><dd>{{if .Proxy}}صفحه داخلی پروکسی{{else if .NeedsAuth}}احراز هویت پروکسی{{else}}براساس IP{{end}}</dd></div></dl>{{if .NeedsAuth}}<a class="button secondary" href="#route-settings">تأیید حساب و تنظیم مسیر</a>{{end}}</article>
           {{if .Login}}<article class="card admin-card"><div><h2>مدیریت سرور</h2><p>ورود مدیر برای تنظیمات موتور و مدیریت کلاینت‌ها</p></div><a class="button secondary" href="{{.Login}}">ورود مدیر</a></article>{{end}}
         </section>
       </div>
-      <footer><span dir="ltr">Tunoryx · Adaptive Proxy Engine</span><span>{{if .Proxy}}برای به‌روزرسانی، صفحه را تازه‌سازی کنید.{{else}}آمار در بازه‌های کوتاه به‌روزرسانی می‌شود.{{end}}</span></footer>
+      <footer><a class="footer-brand repo-brand" href="https://github.com/AlirezaAlibolandi/Tunoryx" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer" dir="ltr" aria-label="تونوریکس در گیت‌هاب" title="GitHub"><svg class="repo-icon" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor" stroke="none"><path d="M12 .75a11.25 11.25 0 0 0-3.56 21.92c.56.1.77-.24.77-.54v-2.1c-3.13.68-3.79-1.33-3.79-1.33-.51-1.3-1.25-1.65-1.25-1.65-1.02-.7.08-.69.08-.69 1.13.08 1.72 1.16 1.72 1.16 1 1.72 2.64 1.22 3.28.93.1-.73.39-1.22.72-1.5-2.5-.28-5.13-1.25-5.13-5.57 0-1.23.44-2.24 1.16-3.03-.12-.28-.5-1.43.11-2.98 0 0 .95-.3 3.09 1.16a10.75 10.75 0 0 1 5.62 0c2.14-1.46 3.08-1.16 3.08-1.16.62 1.55.23 2.7.12 2.98.72.79 1.16 1.8 1.16 3.03 0 4.33-2.64 5.29-5.15 5.57.4.35.77 1.04.77 2.1v3.08c0 .3.2.65.77.54A11.25 11.25 0 0 0 12 .75Z"/></svg><span><strong>Tunoryx</strong><span class="brand-separator"> · </span>Adaptive Proxy Engine</span></a><span>{{if .Proxy}}برای به‌روزرسانی، صفحه را تازه‌سازی کنید.{{else}}آمار در بازه‌های کوتاه به‌روزرسانی می‌شود.{{end}}</span></footer>
     </main>
   </div>
 </body>

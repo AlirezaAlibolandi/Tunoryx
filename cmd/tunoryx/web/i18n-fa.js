@@ -1039,3 +1039,4 @@ Object.assign(window.TunoryxPersian,{
 });
 
 Object.assign(window.TunoryxPersian,{"Managed by DASHBOARD_HOST. Change the environment variable and restart.":"آدرس داشبورد با متغیر DASHBOARD_HOST تنظیم می‌شود. متغیر محیطی را تغییر دهید و برنامه را دوباره اجرا کنید.","Dashboard host is managed by DASHBOARD_HOST.":"آدرس داشبورد توسط متغیر DASHBOARD_HOST مدیریت می‌شود."});
+
