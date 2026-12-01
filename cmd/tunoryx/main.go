@@ -198,6 +198,16 @@ func run() error {
 	if e != nil {
 		return e
 	}
+	ledger, e := gateway.OpenTrafficLedger(filepath.Join(c.Data, "traffic-ledger.json"))
+	if e != nil {
+		return e
+	}
+	p.SetTrafficLedger(ledger)
+	defer func() {
+		if e := ledger.Flush(); e != nil {
+			log.Print("traffic ledger save failed: ", e)
+		}
+	}()
 	proxyPassword, e := initialProxyPassword(c.Data)
 	if e != nil {
 		return e
@@ -219,6 +229,19 @@ func run() error {
 	}
 	routing.routes(mux)
 	monitoring(mux, p)
+	mux.HandleFunc("GET /api/traffic", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		period := q.Get("period")
+		if period == "" {
+			period = "today"
+		}
+		v, e := p.TrafficReport(period, q.Get("from"), q.Get("to"))
+		if e != nil {
+			http.Error(w, "invalid traffic report request", 400)
+			return
+		}
+		respond(w, v)
+	})
 	subscriptions, e := newSources(c.Data, feeds.Sources, p)
 	if e != nil {
 		return e
@@ -263,7 +286,7 @@ func run() error {
 			http.Error(w, "input too large", 413)
 			return
 		}
-		report, e := p.ImportDetailed(s, nil, 0, nil)
+		report, e := subscriptions.importManual(s)
 		if e != nil {
 			http.Error(w, "import failed", 500)
 			return
@@ -288,6 +311,7 @@ func run() error {
 	var wg sync.WaitGroup
 	errs := make(chan error, 2)
 	wg.Go(func() { p.Run(ctx) })
+	wg.Go(func() { ledger.Run(ctx) })
 	wg.Go(func() { errs <- admin.Serve(al) })
 	wg.Go(func() { errs <- custom.primaryServer().Serve(ctx, l) })
 	if c.Speed != "" {

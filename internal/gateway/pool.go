@@ -20,6 +20,7 @@ import (
 )
 
 type entry struct {
+	sourceDisabled                                 bool
 	country                                        exitCountry
 	restoredUntil                                  time.Time
 	passiveFailures, checkSamples                  int
@@ -46,6 +47,7 @@ type outboundDialer interface {
 }
 
 type Pool struct {
+	accounting                                                         *TrafficLedger
 	autoPins                                                           map[string]*autoPin
 	lastAutoSweep                                                      time.Time
 	protectedBlocked                                                   uint64
@@ -181,7 +183,11 @@ func (p *Pool) dialResolved(ctx context.Context, n feed.Node, target string) (ne
 	if e != nil {
 		return nil, e
 	}
-	return p.engine.Dial(ctx, n, server, target)
+	c, err := p.engine.Dial(ctx, n, server, target)
+	if err == nil && c != nil {
+		c = p.accountConn(ctx, c, trafficCategory(ctx, "client_proxy"))
+	}
+	return c, err
 }
 func (p *Pool) Stats() Stats {
 	p.mu.Lock()
@@ -281,6 +287,12 @@ func (p *Pool) Connect(ctx context.Context, target string) (net.Conn, func(), er
 		return nil, nil, err
 	}
 	destination := net.JoinHostPort(resolved, port)
+	if policyFrom(ctx, p.RoutingMode()).Direct {
+		if id != "" {
+			return nil, nil, errors.New("direct routing incompatible with reserved exit")
+		}
+		return p.connectDirect(ctx, destination, target)
+	}
 	target = net.JoinHostPort(strings.ToLower(strings.TrimSuffix(host, ".")), port)
 	p.mu.Lock()
 	health := p.healthLocked()
@@ -395,6 +407,9 @@ func (p *Pool) markSuspectForTarget(n *entry, generation uint64, target string) 
 }
 
 func (p *Pool) enqueueLocked(n *entry) {
+	if n.sourceDisabled {
+		return
+	}
 	if n.queueIndex > 0 {
 		heap.Fix(&p.queue, n.queueIndex-1)
 	} else {
@@ -405,9 +420,14 @@ func (p *Pool) enqueueLocked(n *entry) {
 func (p *Pool) check(ctx context.Context, n *entry) {
 	p.mu.Lock()
 	health := p.healthLocked()
+	revalidate := n.checkSamples > 0 || n.failures > 0
 	probe := p.probeLocked()
 	p.mu.Unlock()
-	ctx, cancel := context.WithTimeout(ctx, time.Duration(health.TimeoutSeconds)*time.Second)
+	category := "health_check"
+	if revalidate {
+		category = "revalidation"
+	}
+	ctx, cancel := context.WithTimeout(WithTrafficCategory(ctx, category), time.Duration(health.TimeoutSeconds)*time.Second)
 	defer cancel()
 	p.mu.Lock()
 	generation := n.generation
@@ -531,7 +551,7 @@ func (p *Pool) Run(ctx context.Context) {
 
 func (p *Pool) capacity() int {
 	r := p.resourceLocked()
-	if r.Paused {
+	if r.Paused || p.accounting.budgetReached(r.DailyTestMiB) {
 		return 0
 	}
 	v := min(p.limit, 2*runtime.GOMAXPROCS(0))
@@ -541,7 +561,7 @@ func (p *Pool) capacity() int {
 	case "manual", "turbo":
 		v = r.Workers
 	case "idle":
-		if len(p.busy) > 0 {
+		if len(p.busy) > 0 || len(p.connections) > 0 {
 			return 0
 		}
 	}
@@ -555,7 +575,7 @@ func (p *Pool) capacity() int {
 	if speed > 0 {
 		v = min(v, max(1, int(speed*int64(r.BudgetPercent)/100/8192)))
 	}
-	if len(p.busy) > 0 {
+	if len(p.busy) > 0 || len(p.connections) > 0 {
 		var traffic int64
 		for _, a := range p.connections {
 			traffic += a.DownloadRate + a.UploadRate

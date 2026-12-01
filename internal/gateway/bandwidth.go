@@ -10,9 +10,9 @@ import (
 )
 
 func (p *Pool) Calibrate(ctx context.Context, endpoint string) {
-	client := http.Client{Timeout: 8 * time.Second, Transport: &http.Transport{DialContext: PublicDial, DisableKeepAlives: true}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	client := http.Client{Timeout: 8 * time.Second, Transport: &http.Transport{DialContext: p.MeteredPublicDial("calibration"), DisableKeepAlives: true}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	for {
-		if p.idle() {
+		if p.canStartCalibration() {
 			func() {
 				req, e := http.NewRequestWithContext(ctx, "GET", endpoint, nil)
 				if e != nil {
@@ -73,7 +73,13 @@ func ValidSpeedURL(s string) bool {
 func (p *Pool) idle() bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return len(p.busy) == 0 && !p.resourceLocked().Paused
+	return len(p.busy) == 0 && len(p.connections) == 0 && !p.resourceLocked().Paused
+}
+
+func (p *Pool) canStartCalibration() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return len(p.busy) == 0 && len(p.connections) == 0 && !p.resourceLocked().Paused && !p.accounting.budgetReached(p.resourceLocked().DailyTestMiB)
 }
 
 func (p *Pool) SampleSpeeds(ctx context.Context, endpoint string) {
@@ -88,7 +94,7 @@ func (p *Pool) SampleSpeeds(ctx context.Context, endpoint string) {
 		p.mu.Lock()
 		id := ""
 		var chosen *entry
-		if p.healthLocked().AutoSpeed && len(p.busy) == 0 && p.speed >= 128*1024 && p.checking < p.capacity() && !p.speedTesting {
+		if p.healthLocked().AutoSpeed && len(p.busy) == 0 && len(p.connections) == 0 && p.speed >= 128*1024 && p.checking < p.capacity() && !p.speedTesting {
 			now := time.Now()
 			for key, n := range p.nodes {
 				if !p.freshLocked(n) || p.claims[n.ip] != "" || now.Sub(n.speedAt) < 30*time.Minute {

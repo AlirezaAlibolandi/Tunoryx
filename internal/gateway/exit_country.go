@@ -106,7 +106,9 @@ func (p *Pool) lookupExitCountry(ctx context.Context, node feed.Node, ip netip.A
 	defer func() { <-countryProbeSlots }()
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	tr := &http.Transport{DisableKeepAlives: true, DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) { return p.dial(ctx, node, addr) }}
+	tr := &http.Transport{DisableKeepAlives: true, DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+		return p.dial(WithTrafficCategory(ctx, "geoip_check"), node, addr)
+	}}
 	defer tr.CloseIdleConnections()
 	client := http.Client{Transport: tr, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	result := exitCountry{Checked: now}

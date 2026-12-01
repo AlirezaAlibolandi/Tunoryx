@@ -129,6 +129,10 @@ func importCandidates(text string) ([]feed.Node, ImportReport, error) {
 }
 
 func (p *Pool) ImportDetailed(text string, ids map[string]bool, limit int, protocols []string) (ImportReport, error) {
+	return p.ImportWithOwnership(text, ids, nil, limit, protocols)
+}
+
+func (p *Pool) ImportWithOwnership(text string, ids, added map[string]bool, limit int, protocols []string) (ImportReport, error) {
 	candidates, report, err := importCandidates(text)
 	if err != nil {
 		return report, err
@@ -185,7 +189,12 @@ func (p *Pool) ImportDetailed(text string, ids map[string]bool, limit int, proto
 		p.mu.Lock()
 		for id, n := range pending {
 			p.nodes[id] = n
-			heap.Push(&p.queue, n)
+			if added != nil {
+				added[id] = true
+				n.sourceDisabled = true
+			} else {
+				heap.Push(&p.queue, n)
+			}
 			if ids != nil {
 				ids[id] = true
 			}

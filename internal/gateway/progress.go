@@ -7,7 +7,7 @@ import (
 )
 
 type Result struct {
- Region string
+	Region                                                                     string
 	Restored                                                                   bool
 	RealSuccessRate                                                            float64
 	RealSamples                                                                int
@@ -19,14 +19,16 @@ type Result struct {
 	Failures, Active                                                           int
 }
 type Progress struct {
-	Pending, Checking, Healthy, Failed, Unique, Total      int
-	Results                                                []Result
-	Active, SpeedSamples, LatencySamples                   int
-	AverageLatency, AverageSpeed, DownloadRate, UploadRate int64
+	Pending, Checking, Healthy, Failed, Disabled, Unique, Total int
+	Results                                                     []Result
+	Active, SpeedSamples, LatencySamples                        int
+	AverageLatency, AverageSpeed, DownloadRate, UploadRate      int64
 }
 
 func (p *Pool) status(n *entry) string {
 	switch {
+	case n.sourceDisabled:
+		return "disabled"
 	case n.checking && !p.freshLocked(n):
 		return "checking"
 	case p.freshLocked(n):
@@ -41,7 +43,7 @@ func (p *Pool) resultLocked(id string, n *entry, live map[string]Result) Result 
 	r := live[id]
 	r.ID = id
 	r.Region = nodeRegion(n)
- r.Protocol = n.node.Type
+	r.Protocol = n.node.Type
 	r.Status = p.status(n)
 	r.Suspect = n.suspect
 	r.Restored = !n.restoredUntil.IsZero() && p.freshLocked(n)
@@ -110,6 +112,8 @@ func (p *Pool) Progress(ids []string) Progress {
 			v.Healthy++
 		case "failed":
 			v.Failed++
+		case "disabled":
+			v.Disabled++
 		default:
 			v.Pending++
 		}

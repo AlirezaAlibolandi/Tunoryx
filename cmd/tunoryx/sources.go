@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -21,7 +23,7 @@ import (
 type source struct {
 	membership                     map[string]bool
 	Host, ID, State, Message, Name string
-	seeded                         bool
+	Configured                     bool
 	Disabled                       bool
 	Updated                        time.Time
 	Added, Unsupported             int
@@ -33,13 +35,14 @@ type source struct {
 	queued                         bool
 }
 type sources struct {
-	mu     sync.Mutex
-	items  []*source
-	file   string
-	pool   *gateway.Pool
-	wake   chan struct{}
-	client *http.Client
-	policy func(string) sourcePolicy
+	mu      sync.Mutex
+	items   []*source
+	file    string
+	pool    *gateway.Pool
+	wake    chan struct{}
+	client  *http.Client
+	policy  func(string) sourcePolicy
+	managed map[string]bool
 }
 
 func validLink(s string) bool {
@@ -47,12 +50,18 @@ func validLink(s string) bool {
 	return e == nil && u.Scheme == "https" && u.Hostname() != "" && u.Fragment == ""
 }
 func newSources(dir string, seeds []string, p *gateway.Pool) (*sources, error) {
-	m := &sources{file: filepath.Join(dir, "subscriptions.json"), pool: p, wake: make(chan struct{}, 1), client: &http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{DialContext: gateway.PublicDial, MaxIdleConns: 4, IdleConnTimeout: 30 * time.Second}, CheckRedirect: func(r *http.Request, v []*http.Request) error {
+	m := &sources{file: filepath.Join(dir, "subscriptions.json"), pool: p, wake: make(chan struct{}, 1), client: &http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{DialContext: p.MeteredPublicDial("subscription_fetch"), MaxIdleConns: 4, IdleConnTimeout: 30 * time.Second}, CheckRedirect: func(r *http.Request, v []*http.Request) error {
 		if len(v) > 4 || r.URL.Scheme != "https" {
 			return errors.New("redirect denied")
 		}
 		return nil
 	}}}
+	m.managed = map[string]bool{}
+	if loaded, err := m.loadState(seeds); err != nil {
+		return nil, err
+	} else if loaded {
+		return m, nil
+	}
 	var saved []string
 	b, e := os.ReadFile(m.file)
 	if e == nil {
@@ -67,20 +76,36 @@ func newSources(dir string, seeds []string, p *gateway.Pool) (*sources, error) {
 			return nil, errors.New("invalid subscription URL")
 		}
 		if m.add(s) && index < len(seeds) {
-			m.items[len(m.items)-1].seeded = true
+			m.items[len(m.items)-1].Configured = true
 		}
 	}
 	m.restoreMetadata()
 	return m, nil
 }
 func (m *sources) add(s string) bool {
+	id := fmt.Sprintf("%x", sha256.Sum256([]byte(s)))[:8]
 	for _, i := range m.items {
 		if i.link == s {
 			return false
 		}
+		if i.ID == id {
+			var b [16]byte
+			if _, e := rand.Read(b[:]); e != nil {
+				return false
+			}
+			id = hex.EncodeToString(b[:])
+		}
+	}
+	return m.addWithID(s, id)
+}
+func (m *sources) addWithID(s, id string) bool {
+	for _, i := range m.items {
+		if i.ID == id || i.link == s {
+			return false
+		}
 	}
 	u, _ := url.Parse(s)
-	m.items = append(m.items, &source{ID: fmt.Sprintf("%x", sha256.Sum256([]byte(s)))[:8], Host: u.Host, State: "queued", link: s, queued: true, Updated: time.Now()})
+	m.items = append(m.items, &source{ID: id, Host: u.Host, State: "queued", link: s, queued: true, Updated: time.Now()})
 	return true
 }
 func (m *sources) signal() {
@@ -114,25 +139,10 @@ func (m *sources) routes(mux *http.ServeMux) {
 			http.Error(w, "name too long", 400)
 			return
 		}
-		urls := []string{}
-		for _, i := range m.items {
-			if !i.seeded {
-				urls = append(urls, i.link)
-			}
-		}
-		b, _ := json.Marshal(urls)
-		tmp := m.file + ".tmp"
-		err := os.WriteFile(tmp, b, 0600)
-		if err == nil {
-			err = os.Rename(tmp, m.file)
-		}
-		if err != nil {
+		if err := m.saveMetadataLocked(); err != nil {
 			m.items = m.items[:len(m.items)-1]
 			http.Error(w, "save failed", 500)
 			return
-		}
-		if err := m.saveMetadataLocked(); err != nil {
-			log.Print("subscription metadata save failed")
 		}
 		m.signal()
 		w.WriteHeader(202)
@@ -264,14 +274,25 @@ func (m *sources) fetch(ctx context.Context, i *source) {
 		return
 	}
 	finish("importing", "")
-	ids := map[string]bool{}
+	ids, added := map[string]bool{}, map[string]bool{}
 	pol = m.policyFor(i.ID)
-	report, e := m.pool.ImportDetailed(body, ids, pol.MaxConfigs, pol.Protocols)
+	m.mu.Lock()
+	old := *i
+	report, e := m.pool.ImportWithOwnership(body, ids, added, pol.MaxConfigs, pol.Protocols)
+	for id := range added {
+		m.managed[id] = true
+	}
 	if e != nil {
-		finish("error", "پردازش اشتراک ناموفق بود")
+		i.State = "error"
+		i.Message = "پردازش اشتراک ناموفق بود"
+		i.Updated = time.Now()
+		if err := m.saveMetadataLocked(); err != nil {
+			log.Print("subscription metadata save failed")
+			m.syncAvailabilityLocked()
+		}
+		m.mu.Unlock()
 		return
 	}
-	m.mu.Lock()
 	i.Added = report.Added
 	i.Unsupported = report.Unsupported
 	i.Import = &report
@@ -288,6 +309,11 @@ func (m *sources) fetch(ctx context.Context, i *source) {
 	i.State = "ready"
 	i.Updated = time.Now()
 	if err := m.saveMetadataLocked(); err != nil {
+		*i = old
+		i.State = "error"
+		i.Message = "subscription state save failed"
+		i.Updated = time.Now()
+		m.syncAvailabilityLocked()
 		log.Print("subscription metadata save failed")
 	}
 	m.mu.Unlock()

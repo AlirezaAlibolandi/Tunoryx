@@ -46,6 +46,7 @@ type clientExit struct {
 	LastSeen     time.Time `json:"lastSeen"`
 }
 type clientRecord struct {
+	Archived  bool         `json:"archived,omitempty"`
 	IP        string       `json:"ip"`
 	Policy    clientPolicy `json:"policy"`
 	Approved  bool         `json:"approved"`
@@ -175,6 +176,7 @@ func minLimit[T int | int64 | float64](a, b T) T {
 }
 func (m *clientManager) effective(r *clientRecord) (clientPolicy, string) {
 	p := r.Policy
+	p.Blocked = p.Blocked || r.Archived
 	group := ""
 	a, _ := netip.ParseAddr(r.IP)
 	for _, g := range m.disk.Groups {
@@ -557,6 +559,7 @@ func (m *clientManager) run(ctx context.Context) {
 }
 
 type clientSummary struct {
+	Archived  bool         `json:"archived"`
 	IP        string       `json:"ip"`
 	Policy    clientPolicy `json:"policy"`
 	Effective clientPolicy `json:"effective"`
@@ -579,7 +582,7 @@ type clientSummary struct {
 func (m *clientManager) summary(r *clientRecord) clientSummary {
 	p, g := m.effective(r)
 	d, mo := r.usage(time.Now().UTC())
-	v := clientSummary{IP: r.IP, Policy: r.Policy, Effective: p, Group: g, Approved: r.Approved, FirstSeen: r.FirstSeen, LastSeen: r.LastSeen, trafficCounter: r.trafficCounter, Today: d, Month: mo, Attempts: r.Attempts, Established: r.Established, Failed: r.Failed, ExitCount: len(r.Exits)}
+	v := clientSummary{Archived: r.Archived, IP: r.IP, Policy: r.Policy, Effective: p, Group: g, Approved: r.Approved, FirstSeen: r.FirstSeen, LastSeen: r.LastSeen, trafficCounter: r.trafficCounter, Today: d, Month: mo, Attempts: r.Attempts, Established: r.Established, Failed: r.Failed, ExitCount: len(r.Exits)}
 	if rt := m.runtime[r.IP]; rt != nil {
 		v.Active = len(rt.sessions)
 		v.DownloadRate = rt.downRate
@@ -651,9 +654,17 @@ func (c *customization) clientRoutes(mux *http.ServeMux) {
 		q := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q")))
 		state := r.URL.Query().Get("status")
 		filtered := []clientSummary{}
-		var total, online, active int
+		var total, online, active, archived int
 		var today int64
 		for _, v := range rows {
+			if v.Archived {
+				archived++
+				if state != "archived" {
+					continue
+				}
+			} else if state == "archived" {
+				continue
+			}
 			total++
 			if v.Active > 0 {
 				online++
@@ -663,7 +674,7 @@ func (c *customization) clientRoutes(mux *http.ServeMux) {
 			if q != "" && !strings.Contains(strings.ToLower(v.IP+" "+v.Policy.Name+" "+v.Group), q) {
 				continue
 			}
-			if state == "online" && v.Active == 0 || state == "offline" && v.Active > 0 || state == "pending" && v.Approved {
+			if state == "online" && v.Active == 0 || state == "offline" && v.Active > 0 || state == "pending" && v.Approved || state == "blocked" && !v.Effective.Blocked {
 				continue
 			}
 			filtered = append(filtered, v)
@@ -709,7 +720,7 @@ func (c *customization) clientRoutes(mux *http.ServeMux) {
 		})
 		o, l := pagination(r)
 		start := min(o, len(filtered))
-		respond(w, map[string]any{"items": filtered[start:min(start+l, len(filtered))], "total": len(filtered), "clients": total, "online": online, "active": active, "today": today})
+		respond(w, map[string]any{"items": filtered[start:min(start+l, len(filtered))], "total": len(filtered), "clients": total, "online": online, "active": active, "today": today, "archived": archived})
 	})
 	mux.HandleFunc("GET /api/clients/export", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
@@ -791,6 +802,7 @@ func (c *customization) clientRoutes(mux *http.ServeMux) {
 		m.mu.Unlock()
 		w.WriteHeader(204)
 	})
+	c.clientLifecycleRoutes(mux)
 	mux.HandleFunc("POST /api/clients/{ip}/disconnect", func(w http.ResponseWriter, r *http.Request) {
 		m.mu.Lock()
 		n := m.disconnectLocked(clientIP(r.PathValue("ip")))

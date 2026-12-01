@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"os"
 	"sort"
 	"strings"
@@ -29,39 +30,8 @@ func (m *sources) restoreMetadata() {
 		return
 	}
 	for _, i := range m.items {
-		v := data[i.ID]
-		i.Name = v.Name
-		i.ids = v.IDs
-		i.membership = map[string]bool{}
-		for _, id := range i.ids {
-			i.membership[id] = true
-		}
-		i.Added = v.Added
-		i.Unsupported = v.Unsupported
-		i.Duplicates = v.Duplicates
-		i.Import = v.Import
-		i.LastRefresh = v.LastRefresh
-		i.Disabled = v.Disabled
-		if i.Disabled {
-			i.State = "disabled"
-			i.queued = false
-		}
+		m.applyMetadata(i, data[i.ID])
 	}
-}
-func (m *sources) saveMetadataLocked() error {
-	data := map[string]sourceMetadata{}
-	for _, i := range m.items {
-		data[i.ID] = sourceMetadata{Name: i.Name, IDs: i.ids, Added: i.Added, Unsupported: i.Unsupported, Duplicates: i.Duplicates, Import: i.Import, LastRefresh: i.LastRefresh, Disabled: i.Disabled}
-	}
-	b, e := json.Marshal(data)
-	if e != nil {
-		return e
-	}
-	tmp := m.file + ".metadata.tmp"
-	if e = os.WriteFile(tmp, b, 0600); e != nil {
-		return e
-	}
-	return os.Rename(tmp, m.file+".metadata")
 }
 func (m *sources) detailRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/proxies/{id}/sources", func(w http.ResponseWriter, r *http.Request) {
@@ -114,9 +84,12 @@ func (m *sources) detailRoutes(mux *http.ServeMux) {
 		proxyPage(w, r, m.pool, ids)
 	})
 	mux.HandleFunc("PATCH /api/sources/{id}", func(w http.ResponseWriter, r *http.Request) {
-		var x struct{ Name string }
-		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&x) != nil || len(x.Name) > 120 {
-			http.Error(w, "invalid name", 400)
+		var x struct {
+			Name *string
+			URL  *string
+		}
+		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 16384)).Decode(&x) != nil || (x.Name == nil && x.URL == nil) || (x.Name != nil && len(strings.TrimSpace(*x.Name)) > 120) {
+			http.Error(w, "invalid subscription settings", 400)
 			return
 		}
 		m.mu.Lock()
@@ -126,13 +99,54 @@ func (m *sources) detailRoutes(mux *http.ServeMux) {
 			http.NotFound(w, r)
 			return
 		}
-		old := i.Name
-		i.Name = strings.TrimSpace(x.Name)
+		if i.State == "fetching" || i.State == "importing" {
+			http.Error(w, "source busy", 409)
+			return
+		}
+		old := *i
+		if x.URL != nil && strings.TrimSpace(*x.URL) != "" && strings.TrimSpace(*x.URL) != i.link {
+			link := strings.TrimSpace(*x.URL)
+			if i.Configured {
+				http.Error(w, "configured source: edit sources.yaml", 409)
+				return
+			}
+			if !validLink(link) {
+				http.Error(w, "https required", 400)
+				return
+			}
+			for _, s := range m.items {
+				if s != i && s.link == link {
+					http.Error(w, "duplicate", 409)
+					return
+				}
+			}
+			u, _ := url.Parse(link)
+			i.link = link
+			i.Host = u.Host
+			i.etag = ""
+			i.ids = nil
+			i.membership = map[string]bool{}
+			i.Import = nil
+			i.Added = 0
+			i.Unsupported = 0
+			i.Duplicates = 0
+			i.LastRefresh = time.Time{}
+			i.Updated = time.Now()
+			i.Message = ""
+			i.queued = !i.Disabled
+			if !i.Disabled {
+				i.State = "queued"
+			}
+		}
+		if x.Name != nil {
+			i.Name = strings.TrimSpace(*x.Name)
+		}
 		if m.saveMetadataLocked() != nil {
-			i.Name = old
+			*i = old
 			http.Error(w, "save failed", 500)
 			return
 		}
+		m.signal()
 		w.WriteHeader(204)
 	})
 	mux.HandleFunc("POST /api/sources/{id}/toggle", func(w http.ResponseWriter, r *http.Request) {
@@ -172,7 +186,7 @@ func (m *sources) detailRoutes(mux *http.ServeMux) {
 			http.NotFound(w, r)
 			return
 		}
-		if i.seeded {
+		if i.Configured {
 			http.Error(w, "configured source: disable it or edit sources.yaml", 409)
 			return
 		}
@@ -180,29 +194,18 @@ func (m *sources) detailRoutes(mux *http.ServeMux) {
 			http.Error(w, "source busy", 409)
 			return
 		}
-		urls := []string{}
-		for _, s := range m.items {
-			if s != i && !s.seeded {
-				urls = append(urls, s.link)
-			}
-		}
-		b, _ := json.Marshal(urls)
-		tmp := m.file + ".tmp"
-		if e := os.WriteFile(tmp, b, 0600); e != nil {
-			http.Error(w, "save failed", 500)
-			return
-		}
-		if e := os.Rename(tmp, m.file); e != nil {
-			http.Error(w, "save failed", 500)
-			return
-		}
+		old := append([]*source(nil), m.items...)
 		for j, s := range m.items {
 			if s == i {
 				m.items = append(m.items[:j], m.items[j+1:]...)
 				break
 			}
 		}
-		m.saveMetadataLocked()
+		if m.saveMetadataLocked() != nil {
+			m.items = old
+			http.Error(w, "save failed", 500)
+			return
+		}
 		w.WriteHeader(204)
 	})
 

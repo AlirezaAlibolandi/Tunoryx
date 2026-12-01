@@ -287,7 +287,7 @@ func (p *Pool) Retest(id string) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	n := p.nodes[id]
-	if n == nil {
+	if n == nil || n.sourceDisabled {
 		return false
 	}
 	if !n.checking {
@@ -302,7 +302,7 @@ func (p *Pool) SpeedTest(ctx context.Context, id, endpoint string) error {
 	}
 	p.mu.Lock()
 	n := p.nodes[id]
-	if n == nil || !p.freshLocked(n) || p.speedTesting || p.checking >= p.capacity() || len(p.busy) > 0 || p.claims[n.ip] != "" {
+	if n == nil || !p.freshLocked(n) || p.speedTesting || p.checking >= p.capacity() || (len(p.busy) > 0 || len(p.connections) > 0) || p.claims[n.ip] != "" {
 		p.mu.Unlock()
 		return errors.New("speed test unavailable or busy")
 	}
@@ -311,7 +311,9 @@ func (p *Pool) SpeedTest(ctx context.Context, id, endpoint string) error {
 	defer func() { p.mu.Lock(); p.speedTesting = false; p.mu.Unlock() }()
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
-	tr := &http.Transport{DisableKeepAlives: true, DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) { return p.dial(ctx, n.node, addr) }}
+	tr := &http.Transport{DisableKeepAlives: true, DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+		return p.dial(WithTrafficCategory(ctx, "speed_test"), n.node, addr)
+	}}
 	defer tr.CloseIdleConnections()
 	cl := http.Client{Transport: tr, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	req, e := http.NewRequestWithContext(ctx, "GET", endpoint, nil)

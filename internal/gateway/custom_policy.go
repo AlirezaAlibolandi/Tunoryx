@@ -15,6 +15,7 @@ import (
 )
 
 type Policy struct {
+	Direct           bool `json:"-"`
 	preferredRegions []string
 	PersonalRoute    string          `json:"-"`
 	Mode             string          `json:"mode"`
@@ -276,6 +277,7 @@ func DefaultHealth() HealthSettings {
 }
 
 type ResourceSettings struct {
+	DailyTestMiB  int64  `json:"dailyTestMiB"`
 	CacheCapacity int    `json:"cacheCapacity"`
 	CPUPercent    int    `json:"cpuPercent"`
 	Mode          string `json:"mode"`
@@ -331,11 +333,11 @@ func (p *Pool) resourceLocked() ResourceSettings {
 	return p.resources
 }
 func (p *Pool) freshLocked(n *entry) bool {
-	return !n.suspect && n.failures == 0 && n.ip.IsValid() && (p.healthLocked().MaximumLatencyMS == 0 || n.latency.Milliseconds() <= int64(p.healthLocked().MaximumLatencyMS)) && ((!n.restoredUntil.IsZero() && time.Now().Before(n.restoredUntil)) || (n.restoredUntil.IsZero() && time.Since(n.verified) < time.Duration(2*p.healthLocked().IntervalSeconds)*time.Second))
+	return !n.sourceDisabled && !n.suspect && n.failures == 0 && n.ip.IsValid() && (p.healthLocked().MaximumLatencyMS == 0 || n.latency.Milliseconds() <= int64(p.healthLocked().MaximumLatencyMS)) && ((!n.restoredUntil.IsZero() && time.Now().Before(n.restoredUntil)) || (n.restoredUntil.IsZero() && time.Since(n.verified) < time.Duration(2*p.healthLocked().IntervalSeconds)*time.Second))
 }
 func (p *Pool) Diagnostic(ctx context.Context, target string, policy Policy) (string, time.Duration, error) {
 	start := time.Now()
-	c, done, e := p.Connect(WithPolicy(ctx, policy), target)
+	c, done, e := p.Connect(WithPolicy(WithTrafficCategory(ctx, "diagnostics"), policy), target)
 	if e != nil {
 		return "", time.Since(start), e
 	}
@@ -396,7 +398,7 @@ func (p *Pool) DiagnosticBatch(ctx context.Context, target string, policy Policy
 		go func() {
 			defer wg.Done()
 			start := time.Now()
-			c, release, e := p.Connect(WithPolicy(ctx, policy), target)
+			c, release, e := p.Connect(WithPolicy(WithTrafficCategory(ctx, "diagnostics"), policy), target)
 			results[i].ElapsedMS = time.Since(start).Milliseconds()
 			if e != nil {
 				results[i].Error = e.Error()

@@ -187,7 +187,7 @@ func (m *customization) validate(v customConfig) error {
 	if h.IntervalSeconds < 30 || h.IntervalSeconds > 3600 || h.TimeoutSeconds < 2 || h.TimeoutSeconds > 60 || h.DialSeconds < 2 || h.DialSeconds > 25 || h.Attempts < 1 || h.Attempts > 10 || h.MaxBackoffSeconds < 60 || h.MaxBackoffSeconds > 86400 || h.MaximumLatencyMS < 0 || h.MaximumLatencyMS > 60000 || h.PassiveThreshold < 1 || h.PassiveThreshold > 10 || (h.ProbeURL != "" && !gateway.ValidProbeURL(h.ProbeURL)) {
 		return errors.New("invalid health limits")
 	}
-	if !slices.Contains([]string{"auto", "eco", "turbo", "manual", "idle"}, r.Mode) || r.Workers < 1 || r.Workers > 128 || r.BudgetPercent < 1 || r.BudgetPercent > 80 || r.CapacityMbps < 0 || r.CapacityMbps > 10000 || r.CacheCapacity < 16 || r.CacheCapacity > 512 || r.CPUPercent < 5 || r.CPUPercent > 100 {
+	if r.DailyTestMiB < 0 || r.DailyTestMiB > 1048576 || !slices.Contains([]string{"auto", "eco", "turbo", "manual", "idle"}, r.Mode) || r.Workers < 1 || r.Workers > 128 || r.BudgetPercent < 1 || r.BudgetPercent > 80 || r.CapacityMbps < 0 || r.CapacityMbps > 10000 || r.CacheCapacity < 16 || r.CacheCapacity > 512 || r.CPUPercent < 5 || r.CPUPercent > 100 {
 		return errors.New("invalid resource limits")
 	}
 	profiles := map[string]bool{"": true}
@@ -235,13 +235,17 @@ func (m *customization) validate(v customConfig) error {
 		ports[l.Port] = true
 	}
 	for _, r := range v.Rules {
-		if len(r.Name) > 120 || r.Name == "" || len(r.Value) > 253 || (!profiles[r.Profile] && r.Profile != "reject") || (r.Listener != "" && !ids[r.Listener]) {
+		if len(r.Name) > 120 || r.Name == "" || len(r.Value) > 253 || (!profiles[r.Profile] && r.Profile != "reject" && r.Profile != "@direct" && r.Profile != "@proxy" && r.Profile != "@intelligent") || (r.Listener != "" && !ids[r.Listener]) {
 			return errors.New("invalid routing rule")
 		}
 		switch r.Type {
 		case "domain", "suffix", "keyword", "username":
 			if r.Value == "" {
 				return errors.New("rule value required")
+			}
+		case "service":
+			if !gateway.KnownServiceFamily(r.Value) {
+				return errors.New("unknown service family")
 			}
 		case "cidr", "client-cidr":
 			if _, e := netip.ParsePrefix(r.Value); e != nil {
@@ -484,9 +488,11 @@ func ruleMatch(r customRule, listener, user, target, client string) bool {
 		return port == r.Value
 	case "username":
 		return user == r.Value
+	case "service":
+		return gateway.ServiceFamily(target) == val
 	case "cidr", "client-cidr":
 		if r.Type == "client-cidr" {
-			host, _, _ = net.SplitHostPort(client)
+			host = clientIP(client)
 		}
 		ip, e := netip.ParseAddr(host)
 		p, pe := netip.ParsePrefix(r.Value)
@@ -513,6 +519,15 @@ func (m *customization) decision(v *customConfig, listener, profile, user, targe
 		}
 	}
 	p, ok := v.profile(profile)
+	if profile == "@direct" || profile == "@proxy" || profile == "@intelligent" {
+		p = gateway.DefaultPolicy()
+		p.Mode = m.pool.RoutingMode()
+		p.Direct = profile == "@direct"
+		if profile == "@intelligent" {
+			p.Mode = gateway.RoutingIntelligent
+		}
+		ok = true
+	}
 	if !ok {
 		p = gateway.DefaultPolicy()
 		p.Mode = m.pool.RoutingMode()
@@ -634,6 +649,7 @@ func redacted(v *customConfig) customConfig {
 	return out
 }
 func (m *customization) routes(mux *http.ServeMux) {
+	mux.HandleFunc("POST /api/routing/preview", m.routingPreview)
 	mux.HandleFunc("GET /api/customization/personal-route", m.adminPersonalRoute)
 	mux.HandleFunc("PUT /api/customization/personal-route", m.adminPersonalRoute)
 	mux.HandleFunc("GET /api/customization", func(w http.ResponseWriter, r *http.Request) { respond(w, redacted(m.current.Load())) })
@@ -756,7 +772,11 @@ func (m *customization) diagnose(w http.ResponseWriter, r *http.Request) {
 		p.AllowedIDs = map[string]bool{x.ProxyID: true}
 	}
 	if x.Type == "rule" {
-		respond(w, map[string]any{"rule": rule, "mode": p.Mode, "policy": p})
+		action := "proxy"
+		if p.Direct {
+			action = "direct"
+		}
+		respond(w, map[string]any{"rule": rule, "action": action, "mode": p.Mode, "policy": p})
 		return
 	}
 	if x.Type == "https" || x.Type == "ip" {
@@ -797,7 +817,7 @@ func (m *customization) diagnose(w http.ResponseWriter, r *http.Request) {
 
 func (m *customization) httpsDiagnostic(ctx context.Context, target string, p gateway.Policy, lookup bool) (map[string]any, error) {
 	start := time.Now()
-	conn, done, e := m.pool.Connect(gateway.WithPolicy(ctx, p), target)
+	conn, done, e := m.pool.Connect(gateway.WithPolicy(gateway.WithTrafficCategory(ctx, "diagnostics"), p), target)
 	if e != nil {
 		return nil, e
 	}
