@@ -71,6 +71,22 @@ func (m *sources) detailRoutes(mux *http.ServeMux) {
 			Progress gateway.Progress
 		}{v, m.pool.Progress(v.ids)})
 	})
+	mux.HandleFunc("GET /api/sources/{id}/edit", func(w http.ResponseWriter, r *http.Request) {
+		m.mu.Lock()
+		i := find(r.PathValue("id"))
+		if i == nil {
+			m.mu.Unlock()
+			http.NotFound(w, r)
+			return
+		}
+		v := struct {
+			ID, Name, Host, URL string
+			Configured          bool
+		}{i.ID, i.Name, i.Host, i.link, i.Configured}
+		m.mu.Unlock()
+		w.Header().Set("Cache-Control", "no-store")
+		respond(w, v)
+	})
 	mux.HandleFunc("GET /api/sources/{id}/proxies", func(w http.ResponseWriter, r *http.Request) {
 		m.mu.Lock()
 		i := find(r.PathValue("id"))

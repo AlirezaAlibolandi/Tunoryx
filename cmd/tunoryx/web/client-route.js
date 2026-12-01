@@ -152,20 +152,15 @@
   const status = $('live-status');
   const hero = $('connection-hero');
   let wasKnown = live.dataset.known === 'true';
-  const volume = bytes => {
-    let n = Math.max(0, Number(bytes) || 0);
-    for (const unit of ['B', 'KiB', 'MiB', 'GiB', 'TiB']) {
-      if (n < 1024 || unit === 'TiB') return `${n.toFixed(1)} ${unit}`;
-      n /= 1024;
-    }
-  };
+  function volume(value){if(value==null||!Number.isFinite(Number(value)))return '—';let v=Math.max(0,Number(value)),i=0;const units=['B','KiB','MiB','GiB','TiB','PiB','EiB'];while(v>=1024&&i<units.length-1){v/=1024;i++}return `${Number(v.toFixed(i===0?0:2))} ${units[i]}`}
+
   function displayStats(stats) {
     for (const element of document.querySelectorAll('[data-stats]')) element.hidden = !stats;
     for (const element of document.querySelectorAll('[data-stat]')) {
       if (!stats) { element.textContent = ''; continue; }
       const key = element.dataset.stat;
       const value = stats[key];
-      element.textContent = key === 'Active' ? String(value ?? 0) : key.endsWith('Mbps') ? Number(value || 0).toFixed(1) : volume(value);
+      element.textContent = key === 'Active' ? String(value ?? 0) : key.endsWith('Mbps') ? volume(Number(value || 0)*125000)+'/s' : volume(value);
     }
     $('no-stats').hidden = !!stats;
     $('usage-empty').hidden = !!stats;

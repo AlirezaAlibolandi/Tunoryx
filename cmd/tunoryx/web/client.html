@@ -40,8 +40,8 @@
           </article>
           <div class="empty-notice" id="no-stats" {{if .Live.Stats}}hidden{{end}}>{{if .Live.Known}}هنوز آمار ترافیکی برای این IP ثبت نشده است.{{else}}آمار پس از تأیید حساب نمایش داده می‌شود.{{end}}</div>
           <div class="stat-grid" data-stats {{if not .Live.Stats}}hidden{{end}}>
-            <article class="card stat"><span class="stat-icon download">↓</span><small>سرعت دانلود IP</small><strong dir="ltr"><span data-stat="DownMbps">{{with .Live.Stats}}{{printf "%.1f" .DownMbps}}{{end}}</span> <em>Mbps</em></strong></article>
-            <article class="card stat"><span class="stat-icon upload">↑</span><small>سرعت آپلود IP</small><strong dir="ltr"><span data-stat="UpMbps">{{with .Live.Stats}}{{printf "%.1f" .UpMbps}}{{end}}</span> <em>Mbps</em></strong></article>
+            <article class="card stat"><span class="stat-icon download">↓</span><small>سرعت دانلود IP</small><strong dir="ltr"><span data-stat="DownMbps">{{with .Live.Stats}}{{speed .DownMbps}}{{end}}</span></strong></article>
+            <article class="card stat"><span class="stat-icon upload">↑</span><small>سرعت آپلود IP</small><strong dir="ltr"><span data-stat="UpMbps">{{with .Live.Stats}}{{speed .UpMbps}}{{end}}</span></strong></article>
           </div>
           <article class="card" data-stats {{if not .Live.Stats}}hidden{{end}}>
             <div class="section-heading"><h2>مصرف امروز</h2><a href="#usage">جزئیات مصرف ‹</a></div>

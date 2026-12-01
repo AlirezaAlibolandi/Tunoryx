@@ -1320,3 +1320,51 @@ Object.assign(window.TunoryxPersian, {
 });
 
 Object.assign(window.TunoryxPersian,{"Pause":"توقف","Resume":"ادامه","Client IP":"IP کلاینت","History period":"دوره مصرف"});
+
+Object.assign(window.TunoryxPersian, {
+  "Client directory": "فهرست کلاینت‌ها",
+  "Manage devices, access and routing from one place.": "مدیریت دستگاه‌ها، دسترسی و مسیریابی در یک بخش.",
+  "Live traffic": "ترافیک لحظه‌ای",
+  "Today / total": "امروز / کل مصرف",
+  "All time": "کل دوره",
+  "No matching clients.": "کلاینتی مطابق فیلترها یافت نشد.",
+  "Ascending order": "ترتیب صعودی",
+  "Descending order": "ترتیب نزولی",
+  "Client profile": "پروفایل کلاینت",
+  "Overview": "خلاصه",
+  "Usage limits": "محدودیت مصرف",
+  "Effective routing profile": "پروفایل مسیریابی مؤثر",
+  "Personal routing": "مسیریابی شخصی",
+  "No active tunnels.": "اتصال فعالی وجود ندارد.",
+  "Close this connection?": "این اتصال قطع شود؟",
+  "Back to client": "بازگشت به کلاینت",
+  "View configuration": "مشاهده کانفیگ",
+  "Routing behavior": "رفتار مسیریابی",
+  "General": "عمومی",
+  "Started": "زمان شروع",
+  "Connections and exits": "اتصال‌ها و خروجی‌ها",
+  "Client policy": "تنظیمات کلاینت",
+  "Today": "امروز",
+  "Exit IPs": "IPهای خروجی",
+  "Country": "کشور",
+  "Client information": "اطلاعات کلاینت",
+  "Discard unsaved settings?": "تغییرات ذخیره‌نشده کنار گذاشته شوند؟"
+});
+
+Object.assign(window.TunoryxPersian,{"Status / connections":"وضعیت / اتصال‌ها"});
+
+Object.assign(window.TunoryxPersian,{
+  "Copy URL":"کپی لینک",
+  "Restore original URL":"بازگردانی لینک قبلی",
+  "Replace the current subscription URL? Existing source-only configurations stop accepting new connections.":"لینک فعلی جایگزین شود؟ کانفیگ‌های متعلق فقط به این اشتراک دیگر اتصال جدید نمی‌پذیرند.",
+  "The current URL is private. Change it only if you want to replace the subscription.":"لینک فعلی خصوصی است؛ فقط برای جایگزینی اشتراک آن را تغییر دهید.",
+  "Private subscription URLs are visible only in the administrator’s edit dialog.":"لینک خصوصی اشتراک فقط در پنجره ویرایش مدیر قابل مشاهده است.",
+  "Monitor client usage and the cost of background operations.":"مصرف کاربران و هزینه ترافیک عملیات پس‌زمینه را بررسی کنید.",
+  "About these measurements":"درباره محاسبه مصرف",
+  "No traffic recorded for this period.":"در این بازه ترافیکی ثبت نشده است.",
+  "Apply range":"اعمال بازه",
+  "Move up":"انتقال به بالا",
+  "Move down":"انتقال به پایین",
+  "Download limit":"محدودیت دانلود",
+  "Upload limit":"محدودیت آپلود"
+});

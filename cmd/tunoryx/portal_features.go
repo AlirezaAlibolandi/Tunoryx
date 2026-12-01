@@ -6,7 +6,6 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -337,5 +336,5 @@ func portalDialCheck(ctx context.Context, s gateway.Server, peer, user, host, pa
 	return "IP مشاهده‌شده: " + ip.String(), nil
 }
 func fmtSpeed(mbps float64) string {
-	return fmt.Sprintf("%.2f Mbps · نمونه 256 KiB از سرور", mbps)
+	return clientSpeed(mbps) + " · نمونه 256 KiB از سرور"
 }

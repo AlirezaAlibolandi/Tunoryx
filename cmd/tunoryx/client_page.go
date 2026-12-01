@@ -12,22 +12,30 @@ import (
 	"tunoryx/internal/gateway"
 )
 
-func clientVolume(n int64) string {
-	value := float64(n)
-	for _, unit := range []string{"B", "KiB", "MiB", "GiB", "TiB"} {
-		if value < 1024 || unit == "TiB" {
-			return fmt.Sprintf("%.1f %s", value, unit)
+func formatByteQuantity(value float64) string {
+	value = max(0, value)
+	for i, unit := range []string{"B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"} {
+		if value < 1024 || i == 6 {
+			if i == 0 {
+				return fmt.Sprintf("%.0f %s", value, unit)
+			}
+			return strings.TrimRight(strings.TrimRight(fmt.Sprintf("%.2f", value), "0"), ".") + " " + unit
 		}
 		value /= 1024
 	}
-	return ""
+	return "0 B"
 }
+
+func clientVolume(n int64) string { return formatByteQuantity(float64(n)) }
+
+func clientSpeed(mbps float64) string { return formatByteQuantity(mbps*125000) + "/s" }
 
 var clientStyles, _ = dashboardAssets.ReadFile("web/client.css")
 
 var personalPage = template.Must(template.New("client.html").Funcs(template.FuncMap{
 	"portalCSS": func() template.CSS { return template.CSS(clientStyles) },
 	"volume":    clientVolume,
+	"speed":     clientSpeed,
 	"total":     clientTotal,
 }).ParseFS(dashboardAssets, "web/client.html"))
 

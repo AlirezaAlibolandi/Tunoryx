@@ -70,3 +70,20 @@ func TestPortalTemplate(t *testing.T) {
 		t.Fatal("proxy page failed to render its inline layout and statistics")
 	}
 }
+
+func TestAdaptiveTrafficUnits(t *testing.T) {
+	for _, tc := range []struct {
+		value int64
+		want  string
+	}{{0, "0 B"}, {512, "512 B"}, {1024, "1 KiB"}, {1572864, "1.5 MiB"}, {1073741824, "1 GiB"}, {1099511627776, "1 TiB"}} {
+		if got := clientVolume(tc.value); got != tc.want {
+			t.Fatalf("%d: %s != %s", tc.value, got, tc.want)
+		}
+	}
+	if got := clientSpeed(8.388608); got != "1 MiB/s" {
+		t.Fatal(got)
+	}
+	if got := clientSpeed(0.004096); got != "512 B/s" {
+		t.Fatal(got)
+	}
+}
