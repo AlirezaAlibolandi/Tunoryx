@@ -46,6 +46,10 @@ type outboundDialer interface {
 }
 
 type Pool struct {
+	autoPins                                                           map[string]*autoPin
+	lastAutoSweep                                                      time.Time
+	protectedBlocked                                                   uint64
+	autoEvidence                                                       map[autoEvidenceKey]autoEvidence
 	countries                                                          countryCache
 	checkpointDirty                                                    bool
 	checkpointPath                                                     string
@@ -81,6 +85,8 @@ type Pool struct {
 }
 type Stats struct {
 	Restored                                                            int
+	ProtectedPins, ServiceObservations                                  int
+	ProtectedBlocked                                                    uint64
 	RoutingMode                                                         string
 	DialFailures, EarlyFailures, NoExit, DNSFailures, CapacityFailures  uint64
 	SpeedBytesPerSecond, DownloadRate, UploadRate, Downloaded, Uploaded int64
@@ -182,6 +188,13 @@ func (p *Pool) Stats() Stats {
 	defer p.mu.Unlock()
 	s := Stats{Nodes: len(p.nodes), Active: len(p.busy), SpeedBytesPerSecond: p.speed, Workers: p.capacity(), Checking: p.checking, Unsupported: p.Rejected}
 	s.RoutingMode = p.modeLocked()
+	s.ProtectedBlocked = p.protectedBlocked
+	s.ServiceObservations = len(p.autoEvidence)
+	for _, pin := range p.autoPins {
+		if pin.confirmed && (pin.active > 0 || time.Since(pin.Last) < autoPinIdle) {
+			s.ProtectedPins++
+		}
+	}
 	s.DialFailures = p.dialFailures
 	s.EarlyFailures = p.earlyFailures
 	s.NoExit = p.noExit
@@ -281,6 +294,12 @@ func (p *Pool) Connect(ctx context.Context, target string) (net.Conn, func(), er
 		p.mu.Lock()
 		n, ip := p.selectConnectionLocked(ctx, id, target, tried)
 		if n == nil {
+			auto := autoRoute(ctx, policyFrom(ctx, p.modeLocked()), target, id)
+			if auto.Protected && p.currentAutoPinLocked(auto, time.Now()) != nil {
+				p.protectedBlocked++
+				p.mu.Unlock()
+				return nil, nil, errors.New("protected service exit unavailable; IP change denied")
+			}
 			if lastErr == nil {
 				p.noExit++
 			}
@@ -288,12 +307,16 @@ func (p *Pool) Connect(ctx context.Context, target string) (net.Conn, func(), er
 			break
 		}
 		generation := n.generation
+		auto := autoRoute(ctx, policyFrom(ctx, p.modeLocked()), target, id)
+		auto.region = nodeRegion(n)
+		p.reserveAutoLocked(auto, ip, n.node.Key())
 		dialTimeout := min(time.Duration(health.DialSeconds)*time.Second, max(2*time.Second, 3*n.latency+2*time.Second))
 		p.mu.Unlock()
 		tried[n] = true
 		release := sync.OnceFunc(func() {
 			p.mu.Lock()
 			p.releaseUseLocked(n, ip)
+			p.releaseAutoLocked(auto, ip)
 			p.mu.Unlock()
 		})
 		attemptCtx, cancel := context.WithTimeout(ctx, dialTimeout)
@@ -316,6 +339,9 @@ func (p *Pool) Connect(ctx context.Context, target string) (net.Conn, func(), er
 				p.mu.Unlock()
 			}
 			if ctx.Err() == nil && !errors.Is(err, context.Canceled) && !errors.Is(err, singbox.ErrOutboundCapacity) {
+				p.mu.Lock()
+				p.recordServiceLocked(auto, ip, false)
+				p.mu.Unlock()
 				p.markSuspectForTarget(n, generation, target)
 			}
 			release()
@@ -328,7 +354,7 @@ func (p *Pool) Connect(ctx context.Context, target string) (net.Conn, func(), er
 			lastErr = errors.New("exit verification changed during dial")
 			continue
 		}
-		tracked, done, err := p.trackGeneration(context.WithValue(ctx, fallbackKey{}, len(tried) > 1), n, generation, ip, target, c, release)
+		tracked, done, err := p.trackGeneration(context.WithValue(context.WithValue(ctx, intelligentRouteKey{}, auto), fallbackKey{}, len(tried) > 1), n, generation, ip, target, c, release)
 		if errors.Is(err, errExitChanged) {
 			lastErr = err
 			continue
@@ -486,6 +512,7 @@ func (p *Pool) Run(ctx context.Context) {
 			p.mu.Lock()
 			p.sampleLocked(time.Now())
 			p.pruneIPHistoryLocked(time.Now())
+			p.pruneAutoLocked(time.Now())
 			limit := p.capacity()
 			if p.speedTesting {
 				limit = max(0, limit-1)

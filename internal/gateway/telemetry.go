@@ -96,6 +96,7 @@ func (c *trackedConn) CloseWrite() error {
 }
 
 type Connection struct {
+	Service, Behavior                                                        string
 	ID, ProxyID, IP, Client, Kind, Destination, Protocol, Listener, Username string
 	Started                                                                  time.Time
 	Region                                                                   string
@@ -124,16 +125,24 @@ func (p *Pool) trackGeneration(ctx context.Context, n *entry, generation uint64,
 	}
 	id := hex.EncodeToString(b[:])
 	meta, _ := ctx.Value(connectionKey{}).(connectionMeta)
-	tc := &trackedConn{Conn: c, onFailure: func() { p.mu.Lock(); p.earlyFailures++; p.mu.Unlock(); p.markSuspectForTarget(n, generation, target) }, onSuccess: func() {
+	auto, _ := ctx.Value(intelligentRouteKey{}).(intelligentRoute)
+	tc := &trackedConn{Conn: c, onFailure: func() {
+		p.mu.Lock()
+		p.earlyFailures++
+		p.recordServiceLocked(auto, ip, false)
+		p.mu.Unlock()
+		p.markSuspectForTarget(n, generation, target)
+	}, onSuccess: func() {
 		p.mu.Lock()
 		defer p.mu.Unlock()
 		if n.generation == generation {
 			n.recordOutcome(true)
+			p.recordServiceLocked(auto, ip, true)
 			p.checkpointDirty = true
 			n.passiveFailures = 0
 		}
 	}}
-	a := &activeConnection{Connection: Connection{ID: id, ProxyID: n.node.Key(), IP: ip.String(), Client: meta.Client, Kind: meta.Kind, Listener: meta.Listener, Username: meta.Username, Destination: target, Protocol: n.node.Type, Started: time.Now()}, conn: tc}
+	a := &activeConnection{Connection: Connection{Service: auto.Family, Behavior: auto.Behavior, ID: id, ProxyID: n.node.Key(), IP: ip.String(), Client: meta.Client, Kind: meta.Kind, Listener: meta.Listener, Username: meta.Username, Destination: target, Protocol: n.node.Type, Started: time.Now()}, conn: tc}
 	p.mu.Lock()
 	if !p.freshLocked(n) || n.generation != generation || n.ip != ip {
 		p.mu.Unlock()
@@ -145,6 +154,7 @@ func (p *Pool) trackGeneration(ctx context.Context, n *entry, generation uint64,
 		p.connections = map[string]*activeConnection{}
 	}
 	p.connections[id] = a
+	p.confirmAutoLocked(auto, ip, a.ProxyID)
 	a.Region = nodeRegion(n)
 	a.LatencyMS = n.latency.Milliseconds()
 	a.Fallback, _ = ctx.Value(fallbackKey{}).(bool)
@@ -347,6 +357,7 @@ func (p *Pool) SpeedTest(ctx context.Context, id, endpoint string) error {
 }
 
 type ClientExitView struct {
+	Service, Behavior          string
 	IP, Protocol, Region, Node string
 	LatencyMS                  int64
 	Count                      int
@@ -356,7 +367,7 @@ func (p *Pool) ClientExits(listener, user, ip string) []ClientExitView {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	out := []ClientExitView{}
-	indices := map[[2]string]int{}
+	indices := map[[4]string]int{}
 	for _, a := range p.connections {
 		host, _, err := net.SplitHostPort(a.Client)
 		if err != nil {
@@ -366,12 +377,12 @@ func (p *Pool) ClientExits(listener, user, ip string) []ClientExitView {
 		if err != nil || addr.WithZone("").Unmap().String() != ip || a.Listener != listener || a.Username != user || a.Kind == "diagnostic" {
 			continue
 		}
-		key := [2]string{a.ProxyID, a.IP}
+		key := [4]string{a.ProxyID, a.IP, a.Service, a.Behavior}
 		if i, ok := indices[key]; ok {
 			out[i].Count++
 			continue
 		}
-		view := ClientExitView{IP: a.IP, Protocol: a.Protocol, Node: a.ProxyID[:min(10, len(a.ProxyID))], Count: 1, Region: a.Region, LatencyMS: a.LatencyMS}
+		view := ClientExitView{Service: a.Service, Behavior: a.Behavior, IP: a.IP, Protocol: a.Protocol, Node: a.ProxyID[:min(10, len(a.ProxyID))], Count: 1, Region: a.Region, LatencyMS: a.LatencyMS}
 		if n := p.nodes[a.ProxyID]; n != nil {
 			if n.ip.String() == a.IP {
 				view.Region = nodeRegion(n)
@@ -383,6 +394,9 @@ func (p *Pool) ClientExits(listener, user, ip string) []ClientExitView {
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].IP == out[j].IP {
+			if out[i].Node == out[j].Node {
+				return out[i].Service < out[j].Service
+			}
 			return out[i].Node < out[j].Node
 		}
 		return out[i].IP < out[j].IP

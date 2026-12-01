@@ -187,7 +187,7 @@ func (m *customization) routeCatalog() (map[string][]routeOption, map[string]boo
 func (m *customization) portalCatalog() (map[string][]routeOption, map[string]bool, []portalCountry) {
 	groups := map[string][]routeOption{}
 	options := map[string]bool{"": true}
-	for _, mode := range []string{"balanced", "fastest", "latency", "reliable", "sticky"} {
+	for _, mode := range []string{gateway.RoutingIntelligent, "balanced", "fastest", "latency", "reliable", "sticky"} {
 		id := "mode:" + mode
 		groups["حالت اتصال"] = append(groups["حالت اتصال"], routeOption{id, portalModeLabel(mode)})
 		options[id] = true

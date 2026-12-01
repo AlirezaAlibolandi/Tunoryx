@@ -25,7 +25,7 @@ const (
 
 func ValidRoutingMode(mode string) bool {
 	switch mode {
-	case RoutingUnique, RoutingBalanced, RoutingSticky, RoutingFastest, RoutingRotate, RoutingShared, RoutingLatency, RoutingReliable, RoutingLeastConnections, RoutingRandom, RoutingWeightedRandom:
+	case RoutingIntelligent, RoutingUnique, RoutingBalanced, RoutingSticky, RoutingFastest, RoutingRotate, RoutingShared, RoutingLatency, RoutingReliable, RoutingLeastConnections, RoutingRandom, RoutingWeightedRandom:
 		return true
 	}
 	return false
@@ -65,6 +65,11 @@ func (p *Pool) selectConnectionLocked(ctx context.Context, id, target string, ex
 	mode := policy.Mode
 	p.expireLocked()
 	now := time.Now()
+	auto := autoRoute(ctx, policy, target, id)
+	if !p.autoCapacityLocked(auto, now) {
+		return nil, netip.Addr{}
+	}
+	pin := p.currentAutoPinLocked(auto, now)
 	key := clientKey(ctx)
 	if policy.Identity != "" && policy.StickyKey != "client" {
 		key = policy.Identity
@@ -76,6 +81,7 @@ func (p *Pool) selectConnectionLocked(ctx context.Context, id, target string, ex
 	var best *entry
 	var bestScore float64
 	var bestPreferred bool
+	var bestPinnedNode bool
 	regions := PreferredRegions(policy.PersonalRoute)
 	policy.preferredRegions = regions
 	bestRank := 0
@@ -85,12 +91,19 @@ func (p *Pool) selectConnectionLocked(ctx context.Context, id, target string, ex
 		}
 	}
 	for nodeID, n := range p.nodes {
+		if auto.Protected && (!n.restoredUntil.IsZero() || (pin != nil && n.ip != pin.IP)) {
+			continue
+		}
 		if excluded[n] || ((mode == RoutingUnique || id != "") && !n.restoredUntil.IsZero()) || !p.freshLocked(n) || !policy.eligible(n, nodeID) || p.claims[n.ip] != id || p.exclusive[n.ip] || p.ipUses[n.ip] >= policy.MaxPerIP || ((mode == RoutingUnique || id != "") && p.busy[n.ip]) || (p.busy[n.ip] && p.ipUses[n.ip] == 0) || n.targetBlocked(target, now) || (policy.ReuseSeconds > 0 && p.ipUses[n.ip] == 0 && now.Sub(p.ipHistory[n.ip].released) < time.Duration(policy.ReuseSeconds)*time.Second) {
 			continue
 		}
 		preferred := mode == RoutingSticky && key != "" && sticky.until.After(now) && sticky.ip == n.ip
 		score := policy.cost(n, now, p.ipUses[n.ip])
 		switch mode {
+		case RoutingIntelligent:
+			if auto.Family != "" {
+				score = p.intelligentCostLocked(auto, policy, n, now)
+			}
 		case RoutingBalanced, RoutingSticky:
 			score *= 1 + float64(p.ipUses[n.ip])*0.35
 		case RoutingRotate:
@@ -116,7 +129,9 @@ func (p *Pool) selectConnectionLocked(ctx context.Context, id, target string, ex
 		if len(regions) > 0 {
 			rank = regionRank(regions, nodeRegion(n))
 		}
-		if best == nil || rank < bestRank || (rank == bestRank && ((preferred && !bestPreferred) || (preferred == bestPreferred && score < bestScore))) {
+		pinnedNode := pin != nil && nodeID == pin.Node
+		if best == nil || rank < bestRank || (rank == bestRank && ((pinnedNode && !bestPinnedNode) || (pinnedNode == bestPinnedNode && ((preferred && !bestPreferred) || (preferred == bestPreferred && score < bestScore))))) {
+			bestPinnedNode = pinnedNode
 			best, bestScore, bestPreferred, bestRank = n, score, preferred, rank
 		}
 	}

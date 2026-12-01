@@ -25,6 +25,7 @@ type Policy struct {
 	StickySeconds    int             `json:"stickySeconds"`
 	MaxLatencyMS     int             `json:"maxLatencyMS"`
 	MinMbps          float64         `json:"minMbps"`
+	Regions          []string        `json:"regions,omitempty"`
 	Protocols        []string        `json:"protocols"`
 	AllowIPs         []string        `json:"allowIPs"`
 	DenyIPs          []string        `json:"denyIPs"`
@@ -46,6 +47,14 @@ func (v Policy) Validate() error {
 	for _, w := range v.Weights {
 		if w < 0 || w > 100 {
 			return errors.New("weights must be 0–100")
+		}
+	}
+	if len(v.Regions) > 256 {
+		return errors.New("too many country filters")
+	}
+	for _, region := range v.Regions {
+		if !validCountry(region) {
+			return errors.New("invalid country filter")
 		}
 	}
 	for _, list := range [][]string{v.AllowIPs, v.DenyIPs} {
@@ -124,7 +133,7 @@ func PersonalRoutingMode(route string) string {
 		return ""
 	}
 	switch mode {
-	case RoutingBalanced, RoutingFastest, RoutingLatency, RoutingReliable, RoutingSticky:
+	case RoutingIntelligent, RoutingBalanced, RoutingFastest, RoutingLatency, RoutingReliable, RoutingSticky:
 		return mode
 	}
 	return ""
@@ -156,6 +165,19 @@ func regionRank(regions []string, region string) int {
 	return -1
 }
 func (v Policy) eligible(n *entry, id string) bool {
+	if len(v.Regions) > 0 {
+		allowed := false
+		observedRegion := nodeRegion(n)
+		for _, region := range v.Regions {
+			if observedRegion == region {
+				allowed = true
+				break
+			}
+		}
+		if !allowed {
+			return false
+		}
+	}
 	if route := v.PersonalRoute; strings.HasPrefix(route, "regions:") {
 		regions := v.preferredRegions
 		if regions == nil {

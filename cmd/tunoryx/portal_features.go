@@ -21,6 +21,8 @@ import (
 
 func portalModeLabel(mode string) string {
 	switch mode {
+	case gateway.RoutingIntelligent:
+		return "هوشمند خودکار · Intelligent Auto"
 	case "balanced":
 		return "متعادل · Smart Balanced"
 	case "fastest":
@@ -112,6 +114,7 @@ func portalCountries(nodes []gateway.Result) []portalCountry {
 }
 
 type portalExitEvent struct {
+	Service                                         string `json:"Service,omitempty"`
 	CountryVerified                                 bool
 	IP, PreviousIP, Protocol, Region, Route, Reason string
 	LatencyMS                                       int64
@@ -129,9 +132,11 @@ func recordPortalExit(r *clientRecord, key, route string, c gateway.Connection) 
 	if len(events) == 0 && len(r.RouteHistory) >= 32 {
 		return
 	}
-	e := portalExitEvent{IP: c.IP, Protocol: c.Protocol, Region: c.Region, CountryVerified: c.Region != "" && c.Region != "unknown", Route: route, LatencyMS: c.LatencyMS, At: time.Now().UTC(), Reason: "first"}
-	if len(events) > 0 {
-		last := events[0]
+	e := portalExitEvent{Service: c.Service, IP: c.IP, Protocol: c.Protocol, Region: c.Region, CountryVerified: c.Region != "" && c.Region != "unknown", Route: route, LatencyMS: c.LatencyMS, At: time.Now().UTC(), Reason: "first"}
+	for _, last := range events {
+		if last.Service != c.Service {
+			continue
+		}
 		if last.IP == c.IP {
 			return
 		}
@@ -142,6 +147,7 @@ func recordPortalExit(r *clientRecord, key, route string, c gateway.Connection) 
 		} else if c.Fallback {
 			e.Reason = "fallback"
 		}
+		break
 	}
 	events = append([]portalExitEvent{e}, events...)
 	r.RouteHistory[key] = events[:min(50, len(events))]
