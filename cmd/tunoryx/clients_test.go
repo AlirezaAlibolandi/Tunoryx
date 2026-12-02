@@ -295,3 +295,25 @@ func TestClientListSortAndPagination(t *testing.T) {
 		}
 	}
 }
+
+func TestClientTrafficFollowsRecoveredExit(t *testing.T) {
+	m, err := newClientManager(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := m.begin(context.Background(), "192.168.1.10")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.connect(gateway.Connection{IP: "192.0.2.10", ProxyID: "first"})
+	n := s.reserve(100)
+	s.account(n, n, false)
+	s.connect(gateway.Connection{IP: "192.0.2.20", ProxyID: "second", Fallback: true})
+	n = s.reserve(200)
+	s.account(n, n, true)
+	s.finish()
+	r := m.disk.Clients[s.ip]
+	if r.Established != 1 || r.Attempts != 1 || r.Exits["192.0.2.10"].Uploaded != 100 || r.Exits["192.0.2.20"].Downloaded != 200 || r.Uploaded != 100 || r.Downloaded != 200 {
+		t.Fatalf("%+v", r)
+	}
+}

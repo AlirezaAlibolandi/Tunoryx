@@ -275,12 +275,11 @@ func (s *clientSession) connect(c gateway.Connection) {
 	m := s.manager
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if s.established {
-		return
-	}
-	s.established = true
 	r := m.disk.Clients[s.ip]
-	r.Established++
+	if !s.established {
+		s.established = true
+		r.Established++
+	}
 	s.exit = c.IP
 	if _, ok := r.Exits[s.exit]; !ok && len(r.Exits) >= 256 {
 		s.exit = "other"

@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/netip"
 	"sort"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -44,13 +45,51 @@ type trackedConn struct {
 	succeeded         atomic.Bool
 	failureReported   atomic.Bool
 	firstWrite        atomic.Int64
+	autoRoute         intelligentRoute
+	firstReply        func(time.Duration)
+	onRate            func(float64)
+	rateMu            sync.Mutex
+	rateBytes         int64
+	rateTime          time.Duration
+	lastTimeout       atomic.Bool
+	initialWait       time.Duration
+	initialTLS        bool
 }
 
 func (c *trackedConn) Read(b []byte) (int, error) {
+	start := time.Now()
 	n, e := c.Conn.Read(b)
+	elapsed := time.Since(start)
+	if ne, ok := e.(net.Error); ok && ne.Timeout() {
+		c.lastTimeout.Store(true)
+	} else {
+		c.lastTimeout.Store(false)
+	}
 	c.down.Add(int64(n))
-	if n > 0 && c.attempted.Load() && c.succeeded.CompareAndSwap(false, true) && c.onSuccess != nil {
-		c.onSuccess()
+	if n > 0 && c.onRate != nil {
+		c.rateMu.Lock()
+		c.rateBytes += int64(n)
+		c.rateTime += elapsed
+		if c.rateBytes >= 128*1024 && c.rateTime >= 250*time.Millisecond {
+			c.onRate(float64(c.rateBytes) / c.rateTime.Seconds())
+			c.rateBytes, c.rateTime = 0, 0
+		}
+		c.rateMu.Unlock()
+	}
+	if n > 0 && (c.attempted.Load() || c.autoRoute.Protected) && c.succeeded.CompareAndSwap(false, true) {
+		if c.initialTLS && b[0] != 22 {
+			return n, e
+		}
+		if c.firstReply != nil {
+			var delay time.Duration
+			if first := c.firstWrite.Load(); first != 0 {
+				delay = time.Since(time.Unix(0, first))
+			}
+			c.firstReply(delay)
+		}
+		if c.onSuccess != nil {
+			c.onSuccess()
+		}
 	}
 	if e != nil && c.down.Load() == 0 && c.attempted.Load() {
 		c.reportFailure(e)
@@ -63,6 +102,9 @@ func (c *trackedConn) Write(b []byte) (int, error) {
 		c.firstWrite.CompareAndSwap(0, time.Now().UnixNano())
 	}
 	n, e := c.Conn.Write(b)
+	if ne, ok := e.(net.Error); ok && ne.Timeout() {
+		c.lastTimeout.Store(true)
+	}
 	c.up.Add(int64(n))
 	if e != nil && c.down.Load() == 0 {
 		c.reportFailure(e)
@@ -126,12 +168,13 @@ func (p *Pool) trackGeneration(ctx context.Context, n *entry, generation uint64,
 	id := hex.EncodeToString(b[:])
 	meta, _ := ctx.Value(connectionKey{}).(connectionMeta)
 	auto, _ := ctx.Value(intelligentRouteKey{}).(intelligentRoute)
-	tc := &trackedConn{Conn: c, onFailure: func() {
+	nodeID := n.node.Key()
+	tc := &trackedConn{Conn: c, autoRoute: auto, onFailure: func() {
 		p.mu.Lock()
 		p.earlyFailures++
 		p.recordServiceLocked(auto, ip, false)
 		p.mu.Unlock()
-		p.markSuspectForTarget(n, generation, target)
+		p.recordRouteFailure(auto, n, generation, ip, target)
 	}, onSuccess: func() {
 		p.mu.Lock()
 		defer p.mu.Unlock()
@@ -142,6 +185,26 @@ func (p *Pool) trackGeneration(ctx context.Context, n *entry, generation uint64,
 			n.passiveFailures = 0
 		}
 	}}
+	if auto.Family != "" {
+		tc.firstReply = func(delay time.Duration) {
+			p.mu.Lock()
+			defer p.mu.Unlock()
+			if n.generation != generation || n.ip != ip {
+				return
+			}
+			p.confirmAutoLocked(auto, ip, nodeID)
+			p.recordDestinationLocked(auto, nodeID, ip, time.Now(), true, delay)
+		}
+		if auto.Behavior == "throughput" {
+			tc.onRate = func(rate float64) {
+				p.mu.Lock()
+				defer p.mu.Unlock()
+				if n.generation == generation && n.ip == ip && p.healthLocked().Passive {
+					n.recordAutoRate(auto.Family, rate, time.Now())
+				}
+			}
+		}
+	}
 	a := &activeConnection{Connection: Connection{Service: auto.Family, Behavior: auto.Behavior, ID: id, ProxyID: n.node.Key(), IP: ip.String(), Client: meta.Client, Kind: meta.Kind, Listener: meta.Listener, Username: meta.Username, Destination: target, Protocol: n.node.Type, Started: time.Now()}, conn: tc}
 	p.mu.Lock()
 	if !p.freshLocked(n) || n.generation != generation || n.ip != ip {
@@ -154,9 +217,12 @@ func (p *Pool) trackGeneration(ctx context.Context, n *entry, generation uint64,
 		p.connections = map[string]*activeConnection{}
 	}
 	p.connections[id] = a
-	p.confirmAutoLocked(auto, ip, a.ProxyID)
 	a.Region = nodeRegion(n)
 	a.LatencyMS = n.latency.Milliseconds()
+	tc.initialWait = min(8*time.Second, max(3*time.Second, 4*n.latency+time.Second))
+	if v := p.autoDestinations[destinationKey{Node: nodeID, Target: auto.destination, IP: ip}]; v.TTFB > 0 {
+		tc.initialWait = min(8*time.Second, max(tc.initialWait, 3*v.TTFB))
+	}
 	a.Fallback, _ = ctx.Value(fallbackKey{}).(bool)
 	snapshot := a.Connection
 	p.mu.Unlock()

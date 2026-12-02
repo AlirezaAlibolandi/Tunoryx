@@ -21,6 +21,7 @@ import (
 
 type entry struct {
 	sourceDisabled                                 bool
+	autoRates                                      map[string]autoRate
 	country                                        exitCountry
 	restoredUntil                                  time.Time
 	passiveFailures, checkSamples                  int
@@ -49,6 +50,7 @@ type outboundDialer interface {
 type Pool struct {
 	accounting                                                         *TrafficLedger
 	autoPins                                                           map[string]*autoPin
+	autoDestinations                                                   map[destinationKey]destinationEvidence
 	lastAutoSweep                                                      time.Time
 	protectedBlocked                                                   uint64
 	autoEvidence                                                       map[autoEvidenceKey]autoEvidence
@@ -298,8 +300,11 @@ func (p *Pool) Connect(ctx context.Context, target string) (net.Conn, func(), er
 	health := p.healthLocked()
 	p.mu.Unlock()
 	tried := make(map[*entry]bool, health.Attempts)
+	if attempt, ok := ctx.Value(autoAttemptsKey{}).(*autoAttempts); ok {
+		tried = attempt.tried
+	}
 	var lastErr error
-	for range health.Attempts {
+	for len(tried) < health.Attempts {
 		if err := ctx.Err(); err != nil {
 			return nil, nil, err
 		}
@@ -354,7 +359,7 @@ func (p *Pool) Connect(ctx context.Context, target string) (net.Conn, func(), er
 				p.mu.Lock()
 				p.recordServiceLocked(auto, ip, false)
 				p.mu.Unlock()
-				p.markSuspectForTarget(n, generation, target)
+				p.recordRouteFailure(auto, n, generation, ip, target)
 			}
 			release()
 			lastErr = err
@@ -489,8 +494,11 @@ func (p *Pool) check(ctx context.Context, n *entry) {
 		} else if oldIP == n.ip && oldCountry.valid(time.Now()) {
 			n.country = oldCountry
 		}
-		if oldIP.IsValid() && oldIP != n.ip {
-			n.generation++
+		if oldIP != n.ip {
+			n.autoRates = nil
+			if oldIP.IsValid() {
+				n.generation++
+			}
 		}
 		n.verified = time.Now()
 		if n.checkSamples > 0 {
@@ -509,6 +517,7 @@ func (p *Pool) check(ctx context.Context, n *entry) {
 			p.limit++
 		}
 	} else {
+		n.autoRates = nil
 		n.generation++
 		n.failures++
 		n.next = time.Now().Add(min(time.Duration(health.MaxBackoffSeconds)*time.Second, time.Minute<<min(10, n.failures-1)))

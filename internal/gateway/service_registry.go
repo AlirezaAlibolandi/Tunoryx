@@ -111,7 +111,7 @@ var serviceRules = []serviceRule{
 	{"battle-net", "throughput", []string{"battle.net", "blizzard.com", "blzstatic.com"}},
 	{"xbox", "throughput", []string{"xbox.com", "xboxlive.com"}},
 	{"playstation", "throughput", []string{"playstation.com", "playstation.net"}},
-	{"instagram", "balanced", []string{"instagram.com", "cdninstagram.com"}},
+	{"instagram", "throughput", []string{"instagram.com", "cdninstagram.com"}},
 	{"facebook", "balanced", []string{"facebook.com", "fb.com", "fbcdn.net", "fbsbx.com"}},
 	{"x-social", "balanced", []string{"x.com", "twitter.com", "twimg.com", "t.co"}},
 	{"reddit", "balanced", []string{"reddit.com", "redd.it", "redditmedia.com", "redditstatic.com"}},

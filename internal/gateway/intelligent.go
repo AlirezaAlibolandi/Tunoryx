@@ -26,8 +26,9 @@ type serviceBehavior struct {
 }
 type intelligentRoute struct {
 	serviceBehavior
-	key    string
-	region string
+	key         string
+	region      string
+	destination string
 }
 type intelligentRouteKey struct{}
 
@@ -36,6 +37,8 @@ func autoRoute(ctx context.Context, policy Policy, target, lease string) intelli
 		return intelligentRoute{}
 	}
 	result := intelligentRoute{serviceBehavior: classifyService(target)}
+	h := sha256.Sum256([]byte(strings.ToLower(strings.TrimSuffix(target, "."))))
+	result.destination = hex.EncodeToString(h[:])
 	if !result.Protected {
 		return result
 	}
@@ -164,7 +167,7 @@ func (p *Pool) releaseAutoLocked(r intelligentRoute, ip netip.Addr) {
 	}
 }
 func (p *Pool) recordServiceLocked(r intelligentRoute, ip netip.Addr, ok bool) {
-	if r.Family == "" || !ip.IsValid() || !p.healthLocked().Passive {
+	if r.Family == "" || r.Family == "general" || !ip.IsValid() || !p.healthLocked().Passive {
 		return
 	}
 	now := time.Now()
@@ -201,9 +204,9 @@ func (p *Pool) updateAutoEvidenceLocked(key autoEvidenceKey, now time.Time, ok b
 	p.autoEvidence[key] = v
 	p.checkpointDirty = true
 }
-func (p *Pool) intelligentCostLocked(r intelligentRoute, policy Policy, n *entry, now time.Time) float64 {
+func (p *Pool) intelligentCostLocked(r intelligentRoute, policy Policy, n *entry, now time.Time, nodeID string) float64 {
 	load := math.Min(1, float64(p.ipUses[n.ip])/float64(max(1, policy.MaxPerIP)))
-	latency := float64(max(n.latency, time.Millisecond)) / float64(time.Second)
+	latency := float64(max(n.latency, time.Millisecond)) / float64(300*time.Millisecond)
 	latency /= 1 + latency
 	reliability := .5
 	if n.samples > 0 {
@@ -212,6 +215,11 @@ func (p *Pool) intelligentCostLocked(r intelligentRoute, policy Policy, n *entry
 	speed := .65
 	if n.measuredRate > 0 && now.Sub(n.speedAt) < 30*time.Minute {
 		speed = 1 / (1 + float64(n.measuredRate)*8/1e6/10)
+	}
+	if v := n.autoRates[r.Family]; v.Rate > 0 && now.Sub(v.Last) < autoRateTTL {
+		measured := 1 / (1 + v.Rate/float64(1024*1024))
+		confidence := math.Min(.9, .45+.15*float64(v.Samples))
+		speed = speed*(1-confidence) + measured*confidence
 	}
 	jitter := .5
 	if n.checkSamples > 1 {
@@ -224,21 +232,31 @@ func (p *Pool) intelligentCostLocked(r intelligentRoute, policy Policy, n *entry
 		evidence = .5*(1-confidence) + (1-v.Score)*confidence
 	}
 	if v := p.autoEvidence[autoEvidenceKey{IP: n.ip, Family: r.Family}]; v.Samples > 0 && now.Sub(v.Last) < autoEvidenceTTL {
-		confidence := math.Min(1, float64(v.Samples)/5)
+		confidence := math.Min(.85, float64(v.Samples)/15)
 		evidence = evidence*(1-confidence) + (1-v.Score)*confidence
 	}
 	cost := 0.0
 	switch r.Behavior {
 	case "protected":
-		cost = .4*evidence + .35*reliability + .1*latency + .1*jitter + .05*load
+		cost = .25*evidence + .25*reliability + .30*latency + .1*jitter + .05*speed + .05*load
 	case "throughput":
-		cost = .55*speed + .2*evidence + .1*reliability + .05*latency + .1*load
+		cost = .65*speed + .10*evidence + .08*reliability + .10*latency + .07*load
 	case "latency":
 		cost = .45*latency + .2*jitter + .2*evidence + .1*reliability + .05*load
 	case "reliable":
 		cost = .4*reliability + .3*evidence + .15*latency + .1*jitter + .05*load
 	default:
 		cost = .25*speed + .25*latency + .2*reliability + .1*jitter + .1*evidence + .1*load
+	}
+	if n.latency > 1200*time.Millisecond {
+		cost += .25 * math.Min(2, float64(n.latency-1200*time.Millisecond)/float64(time.Second))
+	}
+	if v, ok := p.autoDestinations[destinationKey{Node: nodeID, Target: r.destination, IP: n.ip}]; ok && now.Sub(v.Last) < destinationTTL {
+		confidence := math.Min(1, float64(v.Samples)/5)
+		cost += confidence * (.35*(1-v.Score) - .08*v.Score)
+		if v.TTFB > 0 {
+			cost += .12 * float64(v.TTFB) / float64(v.TTFB+time.Second)
+		}
 	}
 	for _, weight := range policy.Weights {
 		if weight > 0 {
@@ -312,6 +330,12 @@ func (p *Pool) pruneAutoLocked(now time.Time) {
 		return
 	}
 	p.lastAutoSweep = now
+	for k, v := range p.autoDestinations {
+		if now.Sub(v.Last) >= destinationTTL {
+			delete(p.autoDestinations, k)
+			p.checkpointDirty = true
+		}
+	}
 	for key, pin := range p.autoPins {
 		if pin.active == 0 && now.Sub(pin.Last) >= autoPinIdle {
 			delete(p.autoPins, key)

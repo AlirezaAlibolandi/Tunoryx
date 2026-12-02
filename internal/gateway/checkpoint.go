@@ -32,6 +32,7 @@ type healthCheckpoint struct {
 	Nodes        map[string]healthRecord
 	AutoPins     map[string]autoPin   `json:"autoPins,omitempty"`
 	AutoEvidence []autoEvidenceRecord `json:"autoEvidence,omitempty"`
+	Destinations []destinationRecord  `json:"destinations,omitempty"`
 }
 
 func (p *Pool) RestoreHealth(path string) error {
@@ -56,6 +57,7 @@ func (p *Pool) RestoreHealth(path string) error {
 		return errors.New("invalid health checkpoint")
 	}
 	p.restoreAutoLocked(saved, time.Now())
+	p.restoreDestinationsLocked(saved, time.Now())
 	if saved.Probe != p.probeLocked() {
 		return nil
 	}
@@ -115,6 +117,7 @@ func (p *Pool) saveHealth() error {
 	}
 	saved := healthCheckpoint{Version: 1, Probe: p.probeLocked(), Nodes: make(map[string]healthRecord)}
 	p.snapshotAutoLocked(&saved, time.Now())
+	p.snapshotDestinationsLocked(&saved, time.Now())
 	for id, n := range p.nodes {
 		if n.verified.IsZero() && n.failures == 0 && !n.suspect {
 			continue

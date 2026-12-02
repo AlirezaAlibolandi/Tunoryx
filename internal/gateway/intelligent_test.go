@@ -3,6 +3,7 @@ package gateway
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
 	"path/filepath"
 	"sync"
@@ -13,6 +14,28 @@ import (
 
 func autoContext(user string) context.Context {
 	return WithConnectionIdentity(context.WithValue(context.Background(), connectionKey{}, connectionMeta{Client: "192.0.2.1:1234"}), "primary", user)
+}
+
+func intelligentEcho(t *testing.T, p *Pool) {
+	t.Helper()
+	p.engine = dialFunc(func(context.Context, feed.Node, string, string) (net.Conn, error) { return intelligentEchoConn(), nil })
+}
+func intelligentEchoConn() net.Conn {
+	c, peer := net.Pipe()
+	go func() { defer peer.Close(); io.Copy(peer, peer) }()
+	return c
+}
+func proveIntelligentResponse(t *testing.T, c net.Conn) {
+	t.Helper()
+	c.SetDeadline(time.Now().Add(time.Second))
+	defer c.SetDeadline(time.Time{})
+	if _, err := c.Write([]byte("x")); err != nil {
+		t.Fatal(err)
+	}
+	var b [1]byte
+	if _, err := io.ReadFull(c, b[:]); err != nil || b[0] != 'x' {
+		t.Fatal(b, err)
+	}
 }
 
 func TestIntelligentClassification(t *testing.T) {
@@ -29,7 +52,7 @@ func TestIntelligentClassification(t *testing.T) {
 func TestIntelligentAffinityAndServiceIsolation(t *testing.T) {
 	p, a, b := failoverPool()
 	p.SetRoutingMode(RoutingIntelligent)
-	routingPipe(t, p)
+	intelligentEcho(t, p)
 	ctx := autoContext("alice")
 	c, done, err := p.Connect(ctx, "api.openai.com:443")
 	if err != nil {
@@ -37,6 +60,7 @@ func TestIntelligentAffinityAndServiceIsolation(t *testing.T) {
 	}
 	defer c.Close()
 	defer done()
+	proveIntelligentResponse(t, c)
 	a.measuredRate = 100000
 	b.measuredRate = 20000000
 	a.speedAt = time.Now()
@@ -52,6 +76,7 @@ func TestIntelligentAffinityAndServiceIsolation(t *testing.T) {
 		}
 		defer c.Close()
 		defer done()
+		proveIntelligentResponse(t, c)
 		if seen.IP != want.ip.String() || seen.ProxyID != want.node.Key() {
 			t.Fatalf("%s: got %+v, want %s", target, seen, want.node.Host)
 		}
@@ -71,12 +96,13 @@ func TestIntelligentAffinityAndServiceIsolation(t *testing.T) {
 func TestIntelligentSameIPFailoverAndFailClosed(t *testing.T) {
 	p, a, b := failoverPool()
 	p.SetRoutingMode(RoutingIntelligent)
-	routingPipe(t, p)
+	intelligentEcho(t, p)
 	ctx := autoContext("alice")
 	c, done, e := p.Connect(ctx, "chatgpt.com:443")
 	if e != nil {
 		t.Fatal(e)
 	}
+	proveIntelligentResponse(t, c)
 	c.Close()
 	done()
 	backup := &entry{node: feed.Node{Type: "http", Host: "backup.test", Port: 80}, ip: a.ip, verified: time.Now(), latency: 50 * time.Millisecond}
@@ -87,6 +113,7 @@ func TestIntelligentSameIPFailoverAndFailClosed(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
+	proveIntelligentResponse(t, c)
 	c.Close()
 	done()
 	if got.IP != a.ip.String() || got.ProxyID != backup.node.Key() {
@@ -100,6 +127,7 @@ func TestIntelligentSameIPFailoverAndFailClosed(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
+	proveIntelligentResponse(t, c)
 	c.Close()
 	done()
 	if p.autoPins[autoRoute(ctx, Policy{Mode: RoutingIntelligent}, "chatgpt.com:443", "").key].IP != a.ip || !p.freshLocked(b) {
@@ -122,18 +150,13 @@ func TestIntelligentConcurrentFirstDial(t *testing.T) {
 		return c, nil
 	})
 	ctx := autoContext("alice")
-	var wg sync.WaitGroup
-	results := make(chan error, 2)
-	dial := func() {
-		defer wg.Done()
-		c, done, e := p.Connect(ctx, "api.openai.com:443")
-		if e == nil {
-			c.Close()
-			done()
-		}
-		results <- e
+	type result struct {
+		c    net.Conn
+		done func()
+		err  error
 	}
-	wg.Add(1)
+	results := make(chan result, 2)
+	dial := func() { c, done, e := p.Connect(ctx, "api.openai.com:443"); results <- result{c, done, e} }
 	go dial()
 	select {
 	case <-entered:
@@ -144,19 +167,36 @@ func TestIntelligentConcurrentFirstDial(t *testing.T) {
 	p.mu.Lock()
 	b.latency = time.Nanosecond
 	p.mu.Unlock()
-	wg.Add(1)
 	go dial()
 	close(proceed)
-	wg.Wait()
-	close(results)
-	for e := range results {
-		if e != nil {
-			t.Fatal(e)
+	var rs []result
+	for range 2 {
+		select {
+		case v := <-results:
+			if v.err != nil {
+				t.Fatal(v.err)
+			}
+			rs = append(rs, v)
+		case <-time.After(5 * time.Second):
+			t.Fatal("dial timeout")
 		}
 	}
-	if len(p.autoPins) != 1 || len(p.ipUses) != 0 {
-		t.Fatal("leaked reservation")
+	if len(p.autoPins) != 1 {
+		t.Fatal("provisional reservation not shared")
 	}
+	for _, pin := range p.autoPins {
+		if pin.confirmed || pin.active != 2 {
+			t.Fatal(pin)
+		}
+	}
+	for _, v := range rs {
+		v.c.Close()
+		v.done()
+	}
+	if len(p.autoPins) != 0 || len(p.ipUses) != 0 {
+		t.Fatal("unconfirmed reservation leaked")
+	}
+
 }
 
 func TestIntelligentInitialFailureCanRetryAndPolicyWins(t *testing.T) {
@@ -167,14 +207,13 @@ func TestIntelligentInitialFailureCanRetryAndPolicyWins(t *testing.T) {
 		if n.Host == a.node.Host {
 			return nil, errors.New("offline")
 		}
-		c, peer := net.Pipe()
-		t.Cleanup(func() { peer.Close() })
-		return c, nil
+		return intelligentEchoConn(), nil
 	})
 	c, done, e := p.Connect(ctx, "chatgpt.com:443")
 	if e != nil {
 		t.Fatal(e)
 	}
+	proveIntelligentResponse(t, c)
 	c.Close()
 	done()
 	r := autoRoute(ctx, Policy{Mode: RoutingIntelligent}, "chatgpt.com:443", "")
@@ -205,7 +244,7 @@ func TestIntelligentInitialFailureCanRetryAndPolicyWins(t *testing.T) {
 func TestIntelligentEvidenceAndCheckpoint(t *testing.T) {
 	p, a, b := failoverPool()
 	p.SetRoutingMode(RoutingIntelligent)
-	routingPipe(t, p)
+	intelligentEcho(t, p)
 	ctx := autoContext("alice")
 	r := autoRoute(ctx, Policy{Mode: RoutingIntelligent}, "api.openai.com:443", "")
 	r.region = "DE"
@@ -221,6 +260,7 @@ func TestIntelligentEvidenceAndCheckpoint(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
+	proveIntelligentResponse(t, c)
 	c.Close()
 	done()
 	p.checkpointPath = filepath.Join(t.TempDir(), "health.json")
@@ -235,10 +275,10 @@ func TestIntelligentEvidenceAndCheckpoint(t *testing.T) {
 	if pin := q.autoPins[r.key]; pin == nil || pin.IP != a.ip || !pin.confirmed || pin.active != 0 {
 		t.Fatal(pin)
 	}
-	if q.autoEvidence[autoEvidenceKey{IP: a.ip, Family: "openai"}].Samples != 10 || q.autoEvidence[autoEvidenceKey{Region: "DE", Family: "openai"}].Samples != 10 {
+	if q.autoEvidence[autoEvidenceKey{IP: a.ip, Family: "openai"}].Samples != 11 || q.autoEvidence[autoEvidenceKey{Region: "DE", Family: "openai"}].Samples != 11 {
 		t.Fatal(q.autoEvidence)
 	}
-	routingPipe(t, q)
+	intelligentEcho(t, q)
 	if _, _, err := q.Connect(ctx, "api.openai.com:443"); err == nil {
 		t.Fatal("protected session used cached, unverified exit")
 	}
@@ -251,6 +291,7 @@ func TestIntelligentEvidenceAndCheckpoint(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
+	proveIntelligentResponse(t, c)
 	c.Close()
 	done()
 	if q.autoPins[r.key].IP != a.ip {

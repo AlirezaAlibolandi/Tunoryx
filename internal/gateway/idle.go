@@ -22,12 +22,17 @@ func (a *idleActivity) elapsed() time.Duration {
 
 type idleConn struct {
 	net.Conn
-	timeout       time.Duration
-	activity      *idleActivity
-	firstResponse time.Duration
+	timeout         time.Duration
+	activity        *idleActivity
+	firstResponse   time.Duration
+	initialDeadline time.Time
 }
 
 func (c idleConn) Read(b []byte) (int, error) {
+	if !c.initialDeadline.IsZero() {
+		c.Conn.SetReadDeadline(c.initialDeadline)
+		return c.Conn.Read(b)
+	}
 	for {
 		window := c.timeout
 		tracked, _ := c.Conn.(*trackedConn)
@@ -54,7 +59,11 @@ func (c idleConn) Read(b []byte) (int, error) {
 	}
 }
 func (c idleConn) Write(b []byte) (int, error) {
-	c.Conn.SetWriteDeadline(time.Now().Add(c.timeout))
+	if !c.initialDeadline.IsZero() {
+		c.Conn.SetWriteDeadline(c.initialDeadline)
+	} else {
+		c.Conn.SetWriteDeadline(time.Now().Add(c.timeout))
+	}
 	n, e := c.Conn.Write(b)
 	if n > 0 && c.activity != nil {
 		c.activity.touch()

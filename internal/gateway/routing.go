@@ -82,6 +82,7 @@ func (p *Pool) selectConnectionLocked(ctx context.Context, id, target string, ex
 	var bestScore float64
 	var bestPreferred bool
 	var bestPinnedNode bool
+	var bestCooling bool
 	regions := PreferredRegions(policy.PersonalRoute)
 	policy.preferredRegions = regions
 	bestRank := 0
@@ -102,7 +103,7 @@ func (p *Pool) selectConnectionLocked(ctx context.Context, id, target string, ex
 		switch mode {
 		case RoutingIntelligent:
 			if auto.Family != "" {
-				score = p.intelligentCostLocked(auto, policy, n, now)
+				score = p.intelligentCostLocked(auto, policy, n, now, nodeID)
 			}
 		case RoutingBalanced, RoutingSticky:
 			score *= 1 + float64(p.ipUses[n.ip])*0.35
@@ -129,8 +130,10 @@ func (p *Pool) selectConnectionLocked(ctx context.Context, id, target string, ex
 		if len(regions) > 0 {
 			rank = regionRank(regions, nodeRegion(n))
 		}
+		cooling := auto.Family != "" && now.Before(p.autoDestinations[destinationKey{Node: nodeID, Target: auto.destination, IP: n.ip}].RetryAfter)
 		pinnedNode := pin != nil && nodeID == pin.Node
-		if best == nil || rank < bestRank || (rank == bestRank && ((pinnedNode && !bestPinnedNode) || (pinnedNode == bestPinnedNode && ((preferred && !bestPreferred) || (preferred == bestPreferred && score < bestScore))))) {
+		if best == nil || (!cooling && bestCooling) || (cooling == bestCooling && (rank < bestRank || (rank == bestRank && ((pinnedNode && !bestPinnedNode) || (pinnedNode == bestPinnedNode && ((preferred && !bestPreferred) || (preferred == bestPreferred && score < bestScore))))))) {
+			bestCooling = cooling
 			bestPinnedNode = pinnedNode
 			best, bestScore, bestPreferred, bestRank = n, score, preferred, rank
 		}

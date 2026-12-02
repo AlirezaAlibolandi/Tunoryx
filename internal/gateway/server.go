@@ -92,7 +92,7 @@ func allowedProxyPeer(remote net.Addr, privateOnly, authenticated bool) bool {
 func (s Server) handle(ctx context.Context, c net.Conn) {
 	c.SetDeadline(time.Now().Add(10 * time.Second))
 	lr := &io.LimitedReader{R: c, N: 32768}
-	r := bufio.NewReader(lr)
+	r := bufio.NewReaderSize(lr, 16*1024+5)
 	head, e := r.Peek(1)
 	if e != nil {
 		return
@@ -199,9 +199,11 @@ func (s Server) handle(ctx context.Context, c net.Conn) {
 	stopClient := context.AfterFunc(ctx, func() { clientConn.Close() })
 	defer stopClient()
 	idle := time.Duration(policyFrom(ctx, RoutingBalanced).IdleSeconds) * time.Second
-	c.SetDeadline(time.Now().Add(28 * time.Second))
-	dialCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
-	up, release, e := s.Dial(dialCtx, target)
+	deadline := time.Now().Add(25 * time.Second)
+	c.SetDeadline(deadline.Add(3 * time.Second))
+	ctx = context.WithValue(ctx, autoAttemptsKey{}, &autoAttempts{tried: make(map[*entry]bool)})
+	dialCtx, cancel := context.WithDeadline(ctx, deadline)
+	raw, release, e := s.Dial(dialCtx, target)
 	cancel()
 	if e != nil {
 		if isSocks {
@@ -211,27 +213,25 @@ func (s Server) handle(ctx context.Context, c net.Conn) {
 		}
 		return
 	}
-	defer release()
-	defer up.Close()
-	upstream := up
-	stop := context.AfterFunc(ctx, func() { upstream.Close() })
-	defer stop()
 	lr.N = 1 << 60
 	c.SetDeadline(time.Time{})
-	up.SetDeadline(time.Time{})
 	activity := newIdleActivity()
-	c = idleConn{Conn: c, timeout: idle, activity: activity}
-	lr.R = c
-	up = idleConn{Conn: up, timeout: idle, activity: activity, firstResponse: 20 * time.Second}
-	if s.Wrap != nil {
-		up = s.Wrap(ctx, up, user)
-		defer up.Close()
-	}
+	attempt := s.wrapAttempt(ctx, raw, release, user, idle, activity)
+	defer func() { attempt.close() }()
+	up := attempt.conn
+
+	c.SetWriteDeadline(time.Now().Add(idle))
 	if isSocks {
-		c.Write([]byte{5, 0, 0, 1, 0, 0, 0, 0, 0, 0})
+		if _, e = c.Write([]byte{5, 0, 0, 1, 0, 0, 0, 0, 0, 0}); e != nil {
+			return
+		}
 	} else if req.Method == "CONNECT" {
-		io.WriteString(c, "HTTP/1.1 200 Connection Established\r\n\r\n")
+		if _, e = io.WriteString(c, "HTTP/1.1 200 Connection Established\r\n\r\n"); e != nil {
+			return
+		}
 	} else {
+		c = idleConn{Conn: c, timeout: idle, activity: activity}
+		lr.R = c
 		for _, v := range strings.Split(req.Header.Get("Connection"), ",") {
 			req.Header.Del(strings.TrimSpace(v))
 		}
@@ -251,6 +251,25 @@ func (s Server) handle(ctx context.Context, c net.Conn) {
 		io.WriteString(c, "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n")
 		return
 	}
+	if isSocks || req.Method == "CONNECT" {
+		if tracked, ok := attempt.raw.(*trackedConn); ok && tracked.autoRoute.Family != "" && isTLSPort(target) {
+			var reply []byte
+			attempt, reply, e = s.recoverInitialTLS(ctx, c, r, attempt, user, target, idle, activity, deadline)
+			up = attempt.conn
+			if len(reply) > 0 {
+				c.SetWriteDeadline(time.Now().Add(idle))
+				if _, writeErr := c.Write(reply); writeErr != nil {
+					return
+				}
+				c.SetWriteDeadline(time.Time{})
+			}
+			if e != nil {
+				return
+			}
+		}
+	}
+	c = idleConn{Conn: c, timeout: idle, activity: activity}
+	lr.R = c
 	relay(c, up, r)
 }
 func read(r io.Reader, n int) ([]byte, error) {
