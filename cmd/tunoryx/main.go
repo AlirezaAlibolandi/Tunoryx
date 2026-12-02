@@ -246,6 +246,11 @@ func run() error {
 		return e
 	}
 	subscriptions.routes(mux)
+	healthyShare, e := newHealthyShare(c.Data, p.HealthyShareNodes)
+	if e != nil {
+		return e
+	}
+	healthyShare.routes(mux)
 	custom, e := newCustomization(ctx, c.Data, p, subscriptions, proxyAuth, c.MixedHost, c.Mixed, c.Admin, c.Workers)
 	if e != nil {
 		return e

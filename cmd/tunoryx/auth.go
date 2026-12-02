@@ -238,10 +238,18 @@ func (a *auth) wrap(next http.Handler, addr string) http.Handler {
 			return
 		}
 		if r.Method == "POST" && r.URL.Path == "/" && origin == scheme+"://"+r.Host {
-			next.ServeHTTP(w,r)
+			next.ServeHTTP(w, r)
 			return
 		}
 		if r.Method == "GET" && (r.URL.Path == "/" || r.URL.Path == "/assets/client-route.js" || r.URL.Path == "/assets/client.css" || r.URL.Path == "/login" || r.URL.Path == "/assets/login.js" || r.URL.Path == "/assets/help.js" || r.URL.Path == "/assets/i18n.js" || r.URL.Path == "/assets/i18n-fa.js" || r.URL.Path == "/assets/style.css" || r.URL.Path == "/assets/logo.png" || r.URL.Path == "/assets/brand-banner.png" || r.URL.Path == "/assets/vazirmatn.woff2" || r.URL.Path == "/assets/vazirmatn-OFL.txt") {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if (r.Method == "GET" || r.Method == "HEAD") && isHealthySharePath(r.URL.Path) {
+			if !a.configured() {
+				http.NotFound(w, r)
+				return
+			}
 			next.ServeHTTP(w, r)
 			return
 		}
