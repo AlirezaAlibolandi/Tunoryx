@@ -14,7 +14,7 @@
     };
     const sections = {
         'Client policy':'Set per-IP access and traffic limits. Zero means unlimited; group and existing user restrictions remain in effect.',
-        'Traffic history':'Hourly and daily proxy tunnel traffic, grouped by UTC time. Past traffic before this feature is not included.',
+        'Traffic history':'Hourly and daily proxy tunnel traffic, grouped in the configured time zone. Historical coarse buckets may be estimated.',
         'Network access':'Configure the primary proxy and dashboard addresses and ports. Saved network settings apply after a service restart.',
         'Live network traffic':'Live rates are calculated from actual tunnel transfers. The chart contains samples collected during this browser session.',
         'Quick access':'Open the related page with a useful initial view; these shortcuts do not change proxy settings.',
@@ -87,6 +87,7 @@
         'Cumulative transfer quota (MiB)':'Limit total uploaded and downloaded bytes for this account. Zero means unlimited. Usage is persisted periodically, not on every byte.',
         'Maximum active connections':'Maximum concurrent tunnels allowed for this custom user across custom listeners.',
         'Expiry (UTC)':'UTC date and time after which the account can no longer authenticate. The calendar follows the dashboard language. Leave blank for no expiry.',
+        'Access expiry':'Date and time in the configured time zone after which the account can no longer authenticate. Leave blank for no expiry.',
         'Preferred verified exit IP':'Request a specific free verified exit. Leave blank to let Tunoryx select one. Reservation can fail if no eligible exit is free.',
         'Lease lifetime (seconds)':'Duration of the exclusive in-memory reservation, from 30 seconds to 24 hours. Restarting the service clears leases.',
         'Exit IP probe URL':'HTTPS endpoint that returns a public IP as its response. Leave blank to use the startup configuration. An exit must pass validation before becoming eligible.',

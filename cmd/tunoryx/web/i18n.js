@@ -3,7 +3,7 @@
     const dictionary = window.TunoryxPersian || {};
     const originals = new WeakMap(), attributes = new WeakMap();
     const key = 'tunoryx.language';
-    let language = 'en';
+    let language = 'en', timeZone = 'UTC';
     try { if (localStorage.getItem(key) === 'fa') language = 'fa'; } catch {}
     const patterns = [
         [/^Revision (\d+) · Changes are validated before applying$/, m => `نسخه ${m[1]} · تغییرات پیش از اعمال اعتبارسنجی می‌شوند`],
@@ -32,13 +32,31 @@
     function formatDate(value, kind='full') {
         const d = parseDate(value);
         if (!d) return '—';
-        const key = language + ':' + kind;
+        const key = language + ':' + kind + ':' + timeZone;
         if (!formatters.has(key)) {
             const locale = language === 'fa' ? 'fa-IR-u-ca-persian' : 'en-GB-u-ca-gregory';
-            const options = kind === 'hour' ? {hour:'2-digit',minute:'2-digit',timeZone:'UTC'} : kind === 'day' ? {month:'2-digit',day:'2-digit',timeZone:'UTC'} : kind === 'utc-day' ? {year:'numeric',month:'2-digit',day:'2-digit',timeZone:'UTC'} : {year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',...(kind==='utc-full'?{timeZone:'UTC'}:{})};
+            const options = kind === 'hour' ? {hour:'2-digit',minute:'2-digit',timeZone} : kind === 'day' ? {month:'2-digit',day:'2-digit',timeZone} : kind === 'day-full' || kind==='utc-day' ? {year:'numeric',month:'2-digit',day:'2-digit',timeZone:kind==='utc-day'?'UTC':timeZone} : kind === 'hour-detail' ? {year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',timeZone,timeZoneName:'shortOffset'} : {year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',timeZone:kind==='utc-full'?'UTC':timeZone};
             formatters.set(key,new Intl.DateTimeFormat(locale,{...options,hourCycle:'h23'}));
         }
         return formatters.get(key).format(d);
+    }
+    function setTimeZone(value) {
+        const next = String(value || 'UTC');
+        new Intl.DateTimeFormat('en',{timeZone:next});
+        if(next===timeZone)return;
+        timeZone=next;
+        formatters.clear();
+        localize(document.documentElement);
+    }
+    function zonedParts(d) {
+        const key='parts:'+timeZone;
+        if(!formatters.has(key))formatters.set(key,new Intl.DateTimeFormat('en-GB-u-ca-gregory-nu-latn',{timeZone,year:'numeric',month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}));
+        const p=Object.fromEntries(formatters.get(key).formatToParts(d).map(x=>[x.type,x.value]));
+        return [+p.year,+p.month,+p.day,+p.hour,+p.minute,+p.second];
+    }
+    function localDateKey(d=new Date()) {
+        const [year,month,day]=zonedParts(d);
+        return `${String(year).padStart(4,'0')}-${String(month).padStart(2,'0')}-${String(day).padStart(2,'0')}`;
     }
     function dateElement(value,kind='full') {
         const node=document.createElement('time');
@@ -65,9 +83,9 @@
     const pad=value=>String(value).padStart(2,'0');
     function editorText(value,lang,utc) {
         const d=parseDate(value);if(!d)return '';
-        const y=utc?d.getUTCFullYear():d.getFullYear(),m=(utc?d.getUTCMonth():d.getMonth())+1,day=utc?d.getUTCDate():d.getDate();
+        const [y,m,day,h,min,sec]=utc?[d.getUTCFullYear(),d.getUTCMonth()+1,d.getUTCDate(),d.getUTCHours(),d.getUTCMinutes(),d.getUTCSeconds()]:zonedParts(d);
         const parts=lang==='fa'?solarParts(civilDay(y,m,day)):[y,m,day];
-        const text=String(parts[0]).padStart(4,'0')+'/'+pad(parts[1])+'/'+pad(parts[2])+' '+pad(utc?d.getUTCHours():d.getHours())+':'+pad(utc?d.getUTCMinutes():d.getMinutes())+':'+pad(utc?d.getUTCSeconds():d.getSeconds());
+        const text=String(parts[0]).padStart(4,'0')+'/'+pad(parts[1])+'/'+pad(parts[2])+' '+pad(h)+':'+pad(min)+':'+pad(sec);
         return lang==='fa'?text.replace(/\d/g,c=>'۰۱۲۳۴۵۶۷۸۹'[+c]):text;
     }
     function parseEditor(value,lang,utc) {
@@ -80,21 +98,28 @@
         if(!civil||civil.getUTCFullYear()>9999)return null;
         const [cy,cm,cd]=[civil.getUTCFullYear(),civil.getUTCMonth(),civil.getUTCDate()];
         if(lang!=='fa'&&(cy!==y||cm!==m-1||cd!==d))return null;
-        const result=new Date(0);
-        if(utc){result.setUTCFullYear(cy,cm,cd);result.setUTCHours(h,min,sec,0);}
-        else{result.setFullYear(cy,cm,cd);result.setHours(h,min,sec,0);if(result.getFullYear()!==cy||result.getMonth()!==cm||result.getDate()!==cd||result.getHours()!==h||result.getMinutes()!==min)return null;}
-        return result.toISOString();
+        const result=civilDay(cy,cm+1,cd);
+        result.setUTCHours(h,min,sec,0);
+        if(utc)return result.toISOString();
+        const desired=[cy,cm+1,cd,h,min,sec], wall=+result, offsets=new Set();
+        for(const hour of [-36,-24,-12,0,12,24,36]) {
+            const sample=new Date(wall+hour*3600000), [sy,sm,sd,sh,smin,ss]=zonedParts(sample), local=civilDay(sy,sm,sd);
+            local.setUTCHours(sh,smin,ss,0);
+            offsets.add(+local-+sample);
+        }
+        const matches=[...offsets].map(offset=>new Date(wall-offset)).filter(candidate=>zonedParts(candidate).every((part,i)=>part===desired[i]));
+        return matches.length===1?matches[0].toISOString():null;
     }
     function dateInput(value,utc=false,change=()=>{}) {
         const input=document.createElement('input');input.type='text';input.dir='ltr';input.autocomplete='off';input.dataset.calendarEditor='';
-        let renderedLanguage=language, iso=value||'', rendered=editorText(iso,language,utc), invalid=false;
+        let renderedLanguage=language, renderedZone=timeZone, iso=value||'', rendered=editorText(iso,language,utc), invalid=false;
         if(iso&&!parseDate(iso)){rendered=iso;invalid=true;}
         input.value=rendered;
-        const validate=()=>{input.setCustomValidity(invalid?(language==='fa'?'تاریخ یا ساعت معتبر وارد کنید.':'Enter a valid date and time.'):'');};
+        const validate=()=>{input.setCustomValidity(invalid?(language==='fa'?'تاریخ و ساعت معتبر و بدون ابهام وارد کنید.':'Enter a valid, unambiguous date and time.'):'');};
         const placeholder=()=>{input.placeholder=language==='fa'?'۱۴۰۵/۰۹/۰۷ ۱۵:۳۰':'2026/11/28 15:30';};
         input.addEventListener('input',()=>{const parsed=parseEditor(input.value,renderedLanguage,utc);invalid=parsed===null;if(!invalid)iso=parsed;rendered=input.value;validate();change(invalid?'invalid':iso);});
-        input.syncCalendarLanguage=()=>{if(renderedLanguage===language)return;if(!invalid){rendered=editorText(iso,language,utc);input.value=rendered;renderedLanguage=language;}else{renderedLanguage=language;}placeholder();validate();};
-        input.isoValue=()=>{if(invalid)throw Error(language==='fa'?'تاریخ یا ساعت معتبر وارد کنید.':'Enter a valid date and time.');return iso;};
+        input.syncCalendarLanguage=()=>{if(renderedLanguage===language&&(utc||renderedZone===timeZone))return;renderedZone=timeZone;if(!invalid){rendered=editorText(iso,language,utc);input.value=rendered;renderedLanguage=language;}else{renderedLanguage=language;}placeholder();validate();};
+        input.isoValue=()=>{if(invalid)throw Error(language==='fa'?'تاریخ و ساعت معتبر و بدون ابهام وارد کنید.':'Enter a valid, unambiguous date and time.');return iso;};
         placeholder();validate();return input;
     }
     function translate(value) {
@@ -127,7 +152,7 @@
     function localizeAttrs(node) {
         if (node.closest('[data-no-i18n]')) return;
         if(node.dataset.calendarKind && node.dateTime){const value=formatDate(node.dateTime,node.dataset.calendarKind);if(node.textContent!==value)node.textContent=value;}
-        if(node.dataset.calendarTitle){const value=formatDate(node.dataset.calendarTitle,node.dataset.calendarTitleKind||'utc-full')+' UTC · '+node.dataset.calendarTitleSuffix;if(node.title!==value)node.title=value;}
+        if(node.dataset.calendarTitle){const value=formatDate(node.dataset.calendarTitle,node.dataset.calendarTitleKind||'utc-full')+' · '+node.dataset.calendarTitleSuffix;if(node.title!==value)node.title=value;}
         if(node.syncCalendarLanguage)node.syncCalendarLanguage();
         let map = attributes.get(node);
         if (!map) { map = new Map(); attributes.set(node,map); }
@@ -169,7 +194,7 @@
             }
         }).observe(document.documentElement,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['placeholder','aria-label','title','alt']});
     }
-    window.TunoryxI18n = {t:translate,rawText,rawAttr,setLanguage,formatDate,dateElement,dateInput,get language(){return language;}};
+    window.TunoryxI18n = {t:translate,rawText,rawAttr,setLanguage,setTimeZone,formatDate,localDateKey,dateElement,dateInput,get timeZone(){return timeZone;},get language(){return language;}};
     document.documentElement.lang = language;
     document.documentElement.dir = language === 'fa' ? 'rtl' : 'ltr';
     document.addEventListener('DOMContentLoaded',setup);

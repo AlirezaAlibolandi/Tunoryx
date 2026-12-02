@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="fa" dir="rtl">
+<html lang="fa" dir="rtl" data-time-zone="{{.Live.TimeZone}}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -91,10 +91,10 @@
               <p id="route-validation" role="status"></p><div class="form-actions">{{if .NeedsAuth}}<button type="submit" name="action" value="view" formnovalidate>نمایش وضعیت</button>{{end}}<button type="submit" class="primary">ذخیره مسیر</button></div>{{if .Message}}<p id="route-message" class="message" role="status">{{.Message}}</p>{{end}}
             </form>
           </article>
-          <article class="card"><div class="section-heading"><h2>تاریخچه IP خروجی</h2><span class="subtle-tag">۵۰ تغییر اخیر</span></div><p>خروجی‌های مشاهده‌شده هنگام برقراری تونل جدید؛ چند تونل می‌توانند هم‌زمان خروجی متفاوت داشته باشند.</p><div id="exit-history" class="exit-history">{{if .Live.Known}}{{range .Live.History}}<div class="history-row"><div><bdi>{{.IP}}</bdi><small>{{.Label}}{{if .Service}} · {{.Service}}{{end}} · {{.Protocol}} · {{.Region}}</small></div><div><bdi>{{if .LatencyMS}}{{.LatencyMS}} ms{{else}}—{{end}}</bdi><time datetime="{{.At.Format "2006-01-02T15:04:05Z07:00"}}">{{.At.Format "2006-01-02 15:04 UTC"}}</time></div></div>{{else}}<p class="empty-notice">هنوز تغییر IP ثبت نشده است.</p>{{end}}{{else}}<p class="empty-notice">برای مشاهده تاریخچه حساب را تأیید کنید.</p>{{end}}</div></article>
+          <article class="card"><div class="section-heading"><h2>تاریخچه IP خروجی</h2><span class="subtle-tag">۵۰ تغییر اخیر</span></div><p>خروجی‌های مشاهده‌شده هنگام برقراری تونل جدید؛ چند تونل می‌توانند هم‌زمان خروجی متفاوت داشته باشند.</p><div id="exit-history" class="exit-history">{{if .Live.Known}}{{range .Live.History}}<div class="history-row"><div><bdi>{{.IP}}</bdi><small>{{.Label}}{{if .Service}} · {{.Service}}{{end}} · {{.Protocol}} · {{.Region}}</small></div><div><bdi>{{if .LatencyMS}}{{.LatencyMS}} ms{{else}}—{{end}}</bdi><time datetime="{{.At.Format "2006-01-02T15:04:05Z07:00"}}">{{displayTime .At $.DisplayLocation}}</time></div></div>{{else}}<p class="empty-notice">هنوز تغییر IP ثبت نشده است.</p>{{end}}{{else}}<p class="empty-notice">برای مشاهده تاریخچه حساب را تأیید کنید.</p>{{end}}</div></article>
         </section>
         <section id="usage" class="tab-panel" aria-labelledby="usage-title">
-          <div class="section-intro"><h2 id="usage-title">مصرف ترافیک</h2><p>آمار تجمیعی تمام اتصال‌های ثبت‌شده برای IP دستگاه</p></div>
+          <div class="section-intro"><h2 id="usage-title">مصرف ترافیک</h2><p>آمار تجمیعی تمام اتصال‌های ثبت‌شده برای IP دستگاه · <bdi id="usage-timezone">{{.Live.TimeZone}}</bdi></p><p id="usage-estimated" class="info-note" {{if .Live.Stats}}{{if not .Live.Stats.UsageEstimated}}hidden{{end}}{{else}}hidden{{end}}>تفکیک بخشی از مصرف دوره‌های قبلی تخمینی است.</p></div>
           <div class="empty-notice" id="usage-empty" {{if .Live.Stats}}hidden{{end}}>آمار مصرف هنوز در دسترس نیست.</div>
           <div data-stats {{if not .Live.Stats}}hidden{{end}} class="stack"><article class="card"><div class="section-heading"><h2>مصرف کل</h2><span class="subtle-tag">از ابتدا</span></div><strong class="big-number" dir="ltr" data-stat="Total">{{with .Live.Stats}}{{volume .Total}}{{end}}</strong><dl class="data-list"><div><dt>دانلود کل</dt><dd data-stat="Downloaded">{{with .Live.Stats}}{{volume .Downloaded}}{{end}}</dd></div><div><dt>آپلود کل</dt><dd data-stat="Uploaded">{{with .Live.Stats}}{{volume .Uploaded}}{{end}}</dd></div><div><dt>مصرف امروز</dt><dd data-stat="Today">{{with .Live.Stats}}{{volume .Today}}{{end}}</dd></div><div><dt>مصرف ماه جاری</dt><dd data-stat="Month">{{with .Live.Stats}}{{volume .Month}}{{end}}</dd></div><div><dt>اتصال‌های ثبت‌شده به‌عنوان فعال برای IP</dt><dd data-stat="Active">{{with .Live.Stats}}{{.Active}}{{end}}</dd></div></dl></article></div>
         </section>

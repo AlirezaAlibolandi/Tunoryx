@@ -8,9 +8,9 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"sort"
 	"sync"
 	"time"
+	"tunoryx/internal/timebucket"
 )
 
 var trafficCategories = []string{"client_proxy", "client_direct", "health_check", "revalidation", "speed_test", "geoip_check", "calibration", "subscription_fetch", "diagnostics"}
@@ -27,16 +27,18 @@ func (v TrafficBytes) plus(w TrafficBytes) TrafficBytes {
 
 type TrafficBreakdown map[string]TrafficBytes
 type trafficDisk struct {
-	Started time.Time                   `json:"started"`
-	Total   TrafficBreakdown            `json:"total"`
-	Hours   map[string]TrafficBreakdown `json:"hours"`
-	Days    map[string]TrafficBreakdown `json:"days"`
+	Started  time.Time                   `json:"started"`
+	Total    TrafficBreakdown            `json:"total"`
+	Hours    map[string]TrafficBreakdown `json:"hours"`
+	Days     map[string]TrafficBreakdown `json:"days"`
+	Quarters map[string]TrafficBreakdown `json:"quarters,omitempty"`
 }
 type TrafficLedger struct {
 	mu              sync.Mutex
 	flushMu         sync.Mutex
 	path            string
 	data            trafficDisk
+	location        func() *time.Location
 	revision, saved uint64
 }
 type TrafficBucket struct {
@@ -45,6 +47,9 @@ type TrafficBucket struct {
 }
 type TrafficReport struct {
 	Started     time.Time        `json:"started"`
+	TimeZone    string           `json:"timeZone"`
+	LocalDate   string           `json:"localDate"`
+	Estimated   bool             `json:"estimated"`
 	Period      string           `json:"period"`
 	Granularity string           `json:"granularity"`
 	Categories  TrafficBreakdown `json:"categories"`
@@ -66,9 +71,53 @@ func OpenTrafficLedger(path string) (*TrafficLedger, error) {
 	if l.data.Started.IsZero() || l.data.Total == nil || l.data.Hours == nil || l.data.Days == nil {
 		return nil, errors.New("invalid traffic ledger")
 	}
+	if l.data.Quarters == nil {
+		l.data.Quarters = map[string]TrafficBreakdown{}
+	}
 	return l, nil
 }
 func (p *Pool) SetTrafficLedger(l *TrafficLedger) { p.accounting = l }
+func (l *TrafficLedger) SetLocation(location func() *time.Location) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.location = location
+}
+func (l *TrafficLedger) zone() *time.Location {
+	if l.location != nil {
+		if loc := l.location(); loc != nil {
+			return loc
+		}
+	}
+	return time.UTC
+}
+func (l *TrafficLedger) series(category string) timebucket.Series {
+	return timebucket.Series{
+		Day:     func(k string) timebucket.Counter { return timebucket.Counter(l.data.Days[k][category]) },
+		Hour:    func(k string) timebucket.Counter { return timebucket.Counter(l.data.Hours[k][category]) },
+		Quarter: func(k string) timebucket.Counter { return timebucket.Counter(l.data.Quarters[k][category]) },
+	}
+}
+func (l *TrafficLedger) rangeValues(start, end time.Time) (TrafficBreakdown, bool) {
+	out := TrafficBreakdown{}
+	estimated := false
+	for _, category := range trafficCategories {
+		v, approx := l.series(category).Sum(start, end)
+		out[category] = TrafficBytes(v)
+		estimated = estimated || approx
+	}
+	return out, estimated
+}
+func (l *TrafficLedger) todayTests(now time.Time) (int64, bool) {
+	day := timebucket.DayStart(now)
+	var total int64
+	estimated := false
+	for _, category := range []string{"health_check", "revalidation", "speed_test", "geoip_check", "calibration"} {
+		v, approx := l.series(category).Sum(day, timebucket.ShiftDay(day, 1))
+		total += v.Downloaded + v.Uploaded
+		estimated = estimated || approx
+	}
+	return total, estimated
+}
 func (l *TrafficLedger) add(now time.Time, category string, down, up int64) {
 	if l == nil || (down == 0 && up == 0) {
 		return
@@ -84,7 +133,11 @@ func (l *TrafficLedger) add(now time.Time, category string, down, up int64) {
 	if l.data.Days[d] == nil {
 		l.data.Days[d] = TrafficBreakdown{}
 	}
-	for _, m := range []TrafficBreakdown{l.data.Total, l.data.Hours[h], l.data.Days[d]} {
+	q := timebucket.Quarter(now)
+	if l.data.Quarters[q] == nil {
+		l.data.Quarters[q] = TrafficBreakdown{}
+	}
+	for _, m := range []TrafficBreakdown{l.data.Total, l.data.Hours[h], l.data.Days[d], l.data.Quarters[q]} {
 		m[category] = m[category].plus(v)
 	}
 	l.revision++
@@ -102,7 +155,8 @@ func (l *TrafficLedger) budgetReached(limit int64) bool {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return testBytes(l.data.Days[time.Now().UTC().Format("2006-01-02")]) >= limit*1048576
+	used, _ := l.todayTests(time.Now().In(l.zone()))
+	return used >= limit*1048576
 }
 func (l *TrafficLedger) Flush() error {
 	if l == nil {
@@ -112,7 +166,14 @@ func (l *TrafficLedger) Flush() error {
 	defer l.flushMu.Unlock()
 	l.mu.Lock()
 	now := time.Now().UTC()
-	h, d := now.AddDate(0, 0, -31).Format("2006-01-02T15"), now.AddDate(-5, 0, 0).Format("2006-01-02")
+	h, d := now.AddDate(0, 0, -timebucket.RetentionDays).Format(timebucket.HourKey), now.AddDate(-5, 0, 0).Format(timebucket.DayKey)
+	q := timebucket.Quarter(now.AddDate(0, 0, -timebucket.RetentionDays))
+	for k := range l.data.Quarters {
+		if k < q {
+			delete(l.data.Quarters, k)
+			l.revision++
+		}
+	}
 	for k := range l.data.Hours {
 		if k < h {
 			delete(l.data.Hours, k)
@@ -186,68 +247,67 @@ func (p *Pool) TrafficReport(period, from, to string) (TrafficReport, error) {
 func (l *TrafficLedger) report(now time.Time, period, from, to string, budget int64) (TrafficReport, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	now = now.UTC()
-	day := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
-	start, end := day, day
+	loc := l.zone()
+	now = now.In(loc)
+	day := timebucket.DayStart(now)
+	start, end := day, timebucket.ShiftDay(day, 1)
 	hourly := false
 	switch period {
 	case "today":
 		hourly = true
+		end = minTime(end, timebucket.HourStart(now).Add(time.Hour))
 	case "24h":
 		hourly = true
-		start = now.Truncate(time.Hour).Add(-23 * time.Hour)
-		end = now.Truncate(time.Hour)
+		start = timebucket.HourStart(now).Add(-23 * time.Hour)
+		end = start.Add(24 * time.Hour)
 	case "7d":
-		start = day.AddDate(0, 0, -6)
-	case "30d":
-		start = day.AddDate(0, 0, -29)
+		start = timebucket.ShiftDay(day, -6)
+	case "30d", "all":
+		start = timebucket.ShiftDay(day, -29)
 	case "month":
-		start = time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
+		start = timebucket.MonthStart(now)
 	case "year":
-		start = time.Date(now.Year(), 1, 1, 0, 0, 0, 0, time.UTC)
-	case "all":
-		start = day.AddDate(0, 0, -29)
+		start = timebucket.CivilStart(now.Year(), 1, 1, loc)
 	case "custom":
-		var e error
-		start, e = time.Parse("2006-01-02", from)
+		first, e := time.Parse(timebucket.DayKey, from)
 		if e != nil {
 			return TrafficReport{}, e
 		}
-		end, e = time.Parse("2006-01-02", to)
-		if e != nil || end.Before(start) || end.After(day) || end.Sub(start) > 366*24*time.Hour || start.Before(day.AddDate(-5, 0, 0)) {
+		last, e := time.Parse(timebucket.DayKey, to)
+		if e != nil || last.Before(first) || to > now.Format(timebucket.DayKey) || last.Sub(first) > 365*24*time.Hour || from < now.AddDate(-5, 0, 0).Format(timebucket.DayKey) {
 			return TrafficReport{}, errors.New("invalid date range")
 		}
+		start = timebucket.CivilStart(first.Year(), first.Month(), first.Day(), loc)
+		end = timebucket.CivilStart(last.Year(), last.Month(), last.Day()+1, loc)
 	default:
 		return TrafficReport{}, errors.New("invalid period")
 	}
-	r := TrafficReport{Started: l.data.Started, Period: period, Granularity: "day", Categories: TrafficBreakdown{}, Buckets: []TrafficBucket{}, TodayTests: testBytes(l.data.Days[day.Format("2006-01-02")]), BudgetMiB: budget}
-	values := l.data.Days
-	format := "2006-01-02"
-	step := 24 * time.Hour
+	tests, approx := l.todayTests(now)
+	r := TrafficReport{Started: l.data.Started, TimeZone: loc.String(), LocalDate: now.Format(timebucket.DayKey), Estimated: approx, Period: period, Granularity: "day", Categories: TrafficBreakdown{}, Buckets: []TrafficBucket{}, TodayTests: tests, BudgetMiB: budget}
 	if hourly {
 		r.Granularity = "hour"
-		values = l.data.Hours
-		format = "2006-01-02T15"
-		step = time.Hour
-		if period == "today" {
-			end = now.Truncate(time.Hour)
-		}
 	}
-	for t := start; !t.After(end); t = t.Add(step) {
-		k := t.Format(format)
-		v := TrafficBreakdown{}
+	for t := start; t.Before(end); {
+		var next time.Time
+		if hourly {
+			next = t.Add(time.Hour)
+		} else {
+			next = timebucket.ShiftDay(t, 1)
+		}
+		next = minTime(next, end)
+		v, approx := l.rangeValues(t, next)
+		r.Estimated = r.Estimated || approx
 		for _, c := range trafficCategories {
-			v[c] = values[k][c]
 			r.Categories[c] = r.Categories[c].plus(v[c])
 		}
-		r.Buckets = append(r.Buckets, TrafficBucket{k, v})
+		r.Buckets = append(r.Buckets, TrafficBucket{t.Format(time.RFC3339), v})
+		t = next
 	}
 	if period == "all" {
 		for _, c := range trafficCategories {
 			r.Categories[c] = l.data.Total[c]
 		}
 	}
-	sort.Slice(r.Buckets, func(i, j int) bool { return r.Buckets[i].Time < r.Buckets[j].Time })
 	return r, nil
 }
 

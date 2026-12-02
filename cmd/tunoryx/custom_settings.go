@@ -94,6 +94,7 @@ type managedListener struct {
 	done     chan struct{}
 }
 type customization struct {
+	timezone                *timezoneSettings
 	traffic                 *trafficMeter
 	clients                 *clientManager
 	mu                      sync.Mutex
@@ -286,6 +287,11 @@ func (m *customization) save(v customConfig) error {
 }
 func newCustomization(ctx context.Context, dir string, p *gateway.Pool, s *sources, a *proxySettings, primaryHost string, primary, admin, workers int) (*customization, error) {
 	m := &customization{file: filepath.Join(dir, "custom-settings.json"), ctx: ctx, pool: p, sources: s, auth: a, primaryHost: primaryHost, primary: primary, admin: admin, workers: workers, running: map[string]*managedListener{}, active: map[string]int{}, diagnostics: make(chan struct{}, 1)}
+	tz, e := newTimezoneSettings(dir)
+	if e != nil {
+		return nil, e
+	}
+	m.timezone = tz
 	traffic, e := newTrafficMeter(dir)
 	if e != nil {
 		return nil, e
@@ -295,6 +301,7 @@ func newCustomization(ctx context.Context, dir string, p *gateway.Pool, s *sourc
 	if e != nil {
 		return nil, e
 	}
+	m.clients.timezone = tz
 	v := defaultCustom(workers)
 	v.PresetsRemoved = false
 	b, e := os.ReadFile(m.file)
@@ -649,6 +656,9 @@ func redacted(v *customConfig) customConfig {
 	return out
 }
 func (m *customization) routes(mux *http.ServeMux) {
+	if m.timezone != nil {
+		m.timezone.routes(mux)
+	}
 	mux.HandleFunc("POST /api/routing/preview", m.routingPreview)
 	mux.HandleFunc("GET /api/customization/personal-route", m.adminPersonalRoute)
 	mux.HandleFunc("PUT /api/customization/personal-route", m.adminPersonalRoute)

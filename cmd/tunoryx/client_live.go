@@ -62,6 +62,7 @@ func usageIdentity(r *http.Request, listener string, policy gateway.ProxyAuth) s
 }
 
 type portalStats struct {
+	UsageEstimated                            bool
 	Today, Month, Total, Downloaded, Uploaded int64
 	DownMbps, UpMbps                          float64
 	Active                                    int
@@ -71,7 +72,7 @@ type portalStats struct {
 
 func portalStatsFor(s clientSummary) *portalStats {
 	v := &portalStats{
-		Today: clientTotal(s.Today), Month: clientTotal(s.Month), Total: clientTotal(s.trafficCounter),
+		UsageEstimated: s.UsageEstimated, Today: clientTotal(s.Today), Month: clientTotal(s.Month), Total: clientTotal(s.trafficCounter),
 		Downloaded: s.Downloaded, Uploaded: s.Uploaded, Active: s.Active,
 		DownMbps:     float64(max(0, s.DownloadRate)) * 8 / 1e6,
 		UpMbps:       float64(max(0, s.UploadRate)) * 8 / 1e6,
@@ -85,11 +86,12 @@ func portalStatsFor(s clientSummary) *portalStats {
 }
 
 type usageLive struct {
-	Known   bool
-	Route   string
-	Exits   []gateway.ClientExitView
-	Stats   *portalStats
-	History []portalExitEvent
+	TimeZone string
+	Known    bool
+	Route    string
+	Exits    []gateway.ClientExitView
+	Stats    *portalStats
+	History  []portalExitEvent
 }
 
 func (v usageLive) TunnelCount() int {
@@ -138,14 +140,15 @@ func (v usageLive) RouteLabel() string {
 }
 
 func (m *customization) liveUsage(ip, listener, user string, known bool) usageLive {
-	view := usageLive{Known: known}
+	loc := m.timezone.location()
+	view := usageLive{Known: known, TimeZone: loc.String()}
 	if !known || m.clients == nil {
 		return view
 	}
 	m.clients.mu.Lock()
 	view.Route = m.clients.disk.Routes[routeKey(listener, user, ip)]
 	if record := m.clients.disk.Clients[ip]; record != nil {
-		view.Stats = portalStatsFor(m.clients.summary(record))
+		view.Stats = portalStatsFor(m.clients.summaryAt(record, time.Now().In(loc)))
 		view.History = append([]portalExitEvent(nil), record.RouteHistory[routeKey(listener, user, ip)]...)
 		for i := range view.History {
 			if !view.History[i].CountryVerified {

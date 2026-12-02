@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 	"tunoryx/internal/gateway"
 )
 
@@ -33,10 +34,11 @@ func clientSpeed(mbps float64) string { return formatByteQuantity(mbps*125000) +
 var clientStyles, _ = dashboardAssets.ReadFile("web/client.css")
 
 var personalPage = template.Must(template.New("client.html").Funcs(template.FuncMap{
-	"portalCSS": func() template.CSS { return template.CSS(clientStyles) },
-	"volume":    clientVolume,
-	"speed":     clientSpeed,
-	"total":     clientTotal,
+	"displayTime": portalDisplayTime,
+	"portalCSS":   func() template.CSS { return template.CSS(clientStyles) },
+	"volume":      clientVolume,
+	"speed":       clientSpeed,
+	"total":       clientTotal,
 }).ParseFS(dashboardAssets, "web/client.html"))
 
 type routeOption struct {
@@ -51,6 +53,7 @@ func routeKey(listener, user, peer string) string {
 }
 
 type usagePage struct {
+	DisplayLocation *time.Location
 	clientSummary
 	Live                     usageLive
 	Groups                   map[string][]routeOption
@@ -169,6 +172,8 @@ func (m *customization) renderUsage(peer, user string, req *http.Request, page u
 		}
 	}
 	page.Live = m.liveUsage(ip, page.Listener, user, !page.NeedsAuth || user != "")
+	page.DisplayLocation = m.timezone.location()
+	page.Live.TimeZone = page.DisplayLocation.String()
 	page.Selected = page.Live.Route
 	if !options[page.Selected] {
 		label := "فعلاً در دسترس نیست · " + strings.TrimPrefix(page.Selected, "node:")

@@ -228,7 +228,6 @@ func run() error {
 		return e
 	}
 	routing.routes(mux)
-	monitoring(mux, p)
 	mux.HandleFunc("GET /api/traffic", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
 		period := q.Get("period")
@@ -251,6 +250,8 @@ func run() error {
 	if e != nil {
 		return e
 	}
+	ledger.SetLocation(custom.timezone.location)
+	monitoring(mux, p, custom.timezone)
 	defer custom.close()
 	if err := p.RestoreHealth(filepath.Join(c.Data, "proxy-health.json")); err != nil {
 		log.Printf("health restore: %v; checking configurations normally", err)
@@ -278,7 +279,7 @@ func run() error {
 	telemetryRoutes(mux, p, c.Speed)
 	mux.HandleFunc("GET /api/status", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(p.Stats())
+		json.NewEncoder(w).Encode(statusWithTimezone(p, custom.timezone))
 	})
 	mux.HandleFunc("POST /api/import", func(w http.ResponseWriter, r *http.Request) {
 		s, e := bounded(r.Body)

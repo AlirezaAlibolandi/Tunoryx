@@ -8,7 +8,15 @@ import (
 	"tunoryx/internal/gateway"
 )
 
-func monitoring(mux *http.ServeMux, p *gateway.Pool) {
+type dashboardStatus struct {
+	gateway.Stats
+	TimeZone string
+}
+
+func statusWithTimezone(p *gateway.Pool, tz *timezoneSettings) dashboardStatus {
+	return dashboardStatus{p.Stats(), tz.location().String()}
+}
+func monitoring(mux *http.ServeMux, p *gateway.Pool, tz *timezoneSettings) {
 	mux.HandleFunc("GET /metrics", func(w http.ResponseWriter, r *http.Request) {
 		s := p.Stats()
 		w.Header().Set("Content-Type", "text/plain; version=0.0.4")
@@ -30,7 +38,7 @@ func monitoring(mux *http.ServeMux, p *gateway.Pool) {
 				return
 			}
 			ctl.SetWriteDeadline(time.Now().Add(5 * time.Second))
-			b, _ := json.Marshal(p.Stats())
+			b, _ := json.Marshal(statusWithTimezone(p, tz))
 			if _, e := fmt.Fprintf(w, "event: status\ndata: %s\n\n", b); e != nil {
 				return
 			}

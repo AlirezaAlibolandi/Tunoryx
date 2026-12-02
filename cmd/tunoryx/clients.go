@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 	"tunoryx/internal/gateway"
+	"tunoryx/internal/timebucket"
 )
 
 type clientPolicy struct {
@@ -58,6 +59,7 @@ type clientRecord struct {
 	Failed       int64                        `json:"failed"`
 	Hours        map[string]trafficCounter    `json:"hours"`
 	Days         map[string]trafficCounter    `json:"days"`
+	Quarters     map[string]trafficCounter    `json:"quarters,omitempty"`
 	Exits        map[string]clientExit        `json:"exits"`
 	RouteHistory map[string][]portalExitEvent `json:"routeHistory,omitempty"`
 }
@@ -86,6 +88,7 @@ type clientRuntime struct {
 	downRate, upRate int64
 }
 type clientManager struct {
+	timezone   *timezoneSettings
 	mu         sync.Mutex
 	flushMu    sync.Mutex
 	disk       clientDisk
@@ -141,6 +144,9 @@ func (m *clientManager) initRecord(r *clientRecord) {
 	}
 	if r.Days == nil {
 		r.Days = map[string]trafficCounter{}
+	}
+	if r.Quarters == nil {
+		r.Quarters = map[string]trafficCounter{}
 	}
 	if r.Exits == nil {
 		r.Exits = map[string]clientExit{}
@@ -213,28 +219,73 @@ func expiryBefore(a, b string) bool {
 	return e == nil && f == nil && x.Before(y)
 }
 func clientTotal(v trafficCounter) int64 { return v.Downloaded + v.Uploaded }
-func (r *clientRecord) usage(now time.Time) (trafficCounter, trafficCounter) {
-	day := r.Days[now.Format("2006-01-02")]
-	var month trafficCounter
-	for k, v := range r.Days {
-		if strings.HasPrefix(k, now.Format("2006-01")) {
-			month.Downloaded += v.Downloaded
-			month.Uploaded += v.Uploaded
-		}
+func (r *clientRecord) series() timebucket.Series {
+	return timebucket.Series{
+		Day:     func(k string) timebucket.Counter { return timebucket.Counter(r.Days[k]) },
+		Hour:    func(k string) timebucket.Counter { return timebucket.Counter(r.Hours[k]) },
+		Quarter: func(k string) timebucket.Counter { return timebucket.Counter(r.Quarters[k]) },
 	}
-	return day, month
 }
+func (r *clientRecord) usageEstimate(now time.Time) (trafficCounter, trafficCounter, bool) {
+	day := timebucket.DayStart(now)
+	end := timebucket.ShiftDay(day, 1)
+	series := r.series()
+	d, da := series.Sum(day, end)
+	month, ma := series.Sum(timebucket.MonthStart(now), end)
+	return trafficCounter(d), trafficCounter(month), da || ma
+}
+func (r *clientRecord) usage(now time.Time) (trafficCounter, trafficCounter) {
+	d, month, _ := r.usageEstimate(now)
+	return d, month
+}
+
+type clientHistoryBucket struct {
+	Time string `json:"time"`
+	trafficCounter
+}
+type clientHistoryReport struct {
+	Hours     []clientHistoryBucket `json:"hours"`
+	Days      []clientHistoryBucket `json:"days"`
+	Estimated bool                  `json:"estimated"`
+}
+
+func (r *clientRecord) history(now time.Time) clientHistoryReport {
+	series := r.series()
+	out := clientHistoryReport{Hours: make([]clientHistoryBucket, 0, 24), Days: make([]clientHistoryBucket, 0, 30)}
+	hour := timebucket.HourStart(now)
+	for i := 23; i >= 0; i-- {
+		start := hour.Add(-time.Duration(i) * time.Hour)
+		v, approx := series.Sum(start, start.Add(time.Hour))
+		out.Estimated = out.Estimated || approx
+		out.Hours = append(out.Hours, clientHistoryBucket{start.Format(time.RFC3339), trafficCounter(v)})
+	}
+	day := timebucket.DayStart(now)
+	for start := timebucket.ShiftDay(day, -29); !start.After(day); {
+		end := timebucket.ShiftDay(start, 1)
+		v, approx := series.Sum(start, end)
+		out.Estimated = out.Estimated || approx
+		out.Days = append(out.Days, clientHistoryBucket{start.Format(time.RFC3339), trafficCounter(v)})
+		start = end
+	}
+	return out
+}
+
 func (m *clientManager) remaining(r *clientRecord, p clientPolicy, now time.Time) int64 {
 	if p.DailyMiB == 0 && p.MonthlyMiB == 0 {
 		return math.MaxInt64
 	}
-	d, mo := r.usage(now)
+	now = now.In(m.timezone.location())
+	day := timebucket.DayStart(now)
+	end := timebucket.ShiftDay(day, 1)
+	series := r.series()
 	left := int64(math.MaxInt64)
 	if p.DailyMiB > 0 {
-		left = min(left, p.DailyMiB*1048576-clientTotal(d))
+		d, _ := series.Sum(day, end)
+		left = min(left, p.DailyMiB*1048576-clientTotal(trafficCounter(d)))
 	}
 	if p.MonthlyMiB > 0 {
-		left = min(left, p.MonthlyMiB*1048576-clientTotal(mo))
+		mo, _ := series.Sum(timebucket.MonthStart(now), end)
+		left = min(left, p.MonthlyMiB*1048576-clientTotal(trafficCounter(mo)))
 	}
 	return max(0, left)
 }
@@ -359,6 +410,8 @@ func (s *clientSession) account(reserved, n int, down bool) {
 	hour, day := now.Format("2006-01-02T15"), now.Format("2006-01-02")
 	r.Hours[hour] = addClientBytes(r.Hours[hour], n, down)
 	r.Days[day] = addClientBytes(r.Days[day], n, down)
+	q := timebucket.Quarter(now)
+	r.Quarters[q] = addClientBytes(r.Quarters[q], n, down)
 	if s.exit != "" {
 		v := r.Exits[s.exit]
 		v.trafficCounter = addClientBytes(v.trafficCounter, n, down)
@@ -522,9 +575,17 @@ func (m *clientManager) sample() {
 	if !prune {
 		return
 	}
+	hourCutoff := now.AddDate(0, 0, -timebucket.RetentionDays).Format(timebucket.HourKey)
+	quarterCutoff := timebucket.Quarter(now.AddDate(0, 0, -timebucket.RetentionDays))
 	for _, r := range m.disk.Clients {
+		for k := range r.Quarters {
+			if k < quarterCutoff {
+				delete(r.Quarters, k)
+				m.revision++
+			}
+		}
 		for k := range r.Hours {
-			if k < now.AddDate(0, 0, -7).Format("2006-01-02T15") {
+			if k < hourCutoff {
 				delete(r.Hours, k)
 				m.revision++
 			}
@@ -567,21 +628,25 @@ type clientSummary struct {
 	FirstSeen time.Time    `json:"firstSeen"`
 	LastSeen  time.Time    `json:"lastSeen"`
 	trafficCounter
-	Today        trafficCounter `json:"today"`
-	Month        trafficCounter `json:"month"`
-	Attempts     int64          `json:"attempts"`
-	Established  int64          `json:"established"`
-	Failed       int64          `json:"failed"`
-	Active       int            `json:"active"`
-	DownloadRate int64          `json:"downloadRate"`
-	UploadRate   int64          `json:"uploadRate"`
-	ExitCount    int            `json:"exitCount"`
+	UsageEstimated bool           `json:"usageEstimated"`
+	Today          trafficCounter `json:"today"`
+	Month          trafficCounter `json:"month"`
+	Attempts       int64          `json:"attempts"`
+	Established    int64          `json:"established"`
+	Failed         int64          `json:"failed"`
+	Active         int            `json:"active"`
+	DownloadRate   int64          `json:"downloadRate"`
+	UploadRate     int64          `json:"uploadRate"`
+	ExitCount      int            `json:"exitCount"`
 }
 
 func (m *clientManager) summary(r *clientRecord) clientSummary {
+	return m.summaryAt(r, time.Now().In(m.timezone.location()))
+}
+func (m *clientManager) summaryAt(r *clientRecord, now time.Time) clientSummary {
 	p, g := m.effective(r)
-	d, mo := r.usage(time.Now().UTC())
-	v := clientSummary{Archived: r.Archived, IP: r.IP, Policy: r.Policy, Effective: p, Group: g, Approved: r.Approved, FirstSeen: r.FirstSeen, LastSeen: r.LastSeen, trafficCounter: r.trafficCounter, Today: d, Month: mo, Attempts: r.Attempts, Established: r.Established, Failed: r.Failed, ExitCount: len(r.Exits)}
+	d, mo, approx := r.usageEstimate(now)
+	v := clientSummary{Archived: r.Archived, IP: r.IP, Policy: r.Policy, Effective: p, Group: g, Approved: r.Approved, FirstSeen: r.FirstSeen, LastSeen: r.LastSeen, trafficCounter: r.trafficCounter, Today: d, Month: mo, UsageEstimated: approx, Attempts: r.Attempts, Established: r.Established, Failed: r.Failed, ExitCount: len(r.Exits)}
 	if rt := m.runtime[r.IP]; rt != nil {
 		v.Active = len(rt.sessions)
 		v.DownloadRate = rt.downRate
@@ -744,7 +809,8 @@ func (c *customization) clientRoutes(mux *http.ServeMux) {
 			http.NotFound(w, r)
 			return
 		}
-		b, e := json.Marshal(map[string]any{"client": m.summary(v), "hours": v.Hours, "days": v.Days, "exits": v.Exits})
+		now := time.Now().In(m.timezone.location())
+		b, e := json.Marshal(map[string]any{"client": m.summaryAt(v, now), "hours": v.Hours, "days": v.Days, "history": v.history(now), "timeZone": now.Location().String(), "exits": v.Exits})
 		m.mu.Unlock()
 		if e != nil {
 			http.Error(w, "client serialization failed", 500)
@@ -830,6 +896,7 @@ func (c *customization) clientRoutes(mux *http.ServeMux) {
 		v.Failed = 0
 		v.Hours = map[string]trafficCounter{}
 		v.Days = map[string]trafficCounter{}
+		v.Quarters = map[string]trafficCounter{}
 		v.Exits = map[string]clientExit{}
 		v.RouteHistory = nil
 		m.revision++

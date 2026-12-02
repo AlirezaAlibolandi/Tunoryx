@@ -1,4 +1,9 @@
 (() => {
+  let displayZone = document.documentElement.dataset.timeZone || "UTC";
+  const validZone = value => { try { new Intl.DateTimeFormat("en",{timeZone:value}); return true; } catch { return false; } };
+  if(!validZone(displayZone))displayZone="UTC";
+  const portalDate=(date,options)=>new Intl.DateTimeFormat("fa-IR-u-ca-persian",{...options,timeZone:displayZone}).format(date);
+  for(const time of document.querySelectorAll("#exit-history time[datetime]")){const d=new Date(time.dateTime);if(Number.isFinite(+d))time.textContent=portalDate(d,{dateStyle:"short",timeStyle:"short"});}
   const main = document.getElementById('portal-main');
   const panels = Array.from(main.querySelectorAll('.tab-panel'));
   const nav = Array.from(document.querySelectorAll('#portal-nav [data-tab]'));
@@ -164,6 +169,7 @@
     }
     $('no-stats').hidden = !!stats;
     $('usage-empty').hidden = !!stats;
+    $('usage-estimated').hidden = !stats || !stats.UsageEstimated;
     $('quota-limited').hidden = !stats || !(stats.MonthlyLimit > 0);
     $('quota-unlimited').hidden = !stats || stats.MonthlyLimit > 0;
     $('quota-progress').value = stats ? stats.MonthlyPercent : 0;
@@ -171,7 +177,7 @@
   const diagnostics=$('diagnostics-controls');
   const run=$('run-diagnostics');
   const checkNames=['دسترسی به پنل','احراز هویت','DNS میزبان','HTTPS و IP خروجی','TCP تلگرام','نمونه سرعت دانلود'];
-  let diagnosticRunning=false;
+  let diagnosticRunning=false, diagnosticLast=null;
   let generation=0;
   let diagAbort=null;
   const diagnosticNumber=n=>Number(n).toLocaleString('fa-IR');
@@ -184,7 +190,7 @@
     $('diagnostic-results').replaceChildren();
     $('diagnostic-summary').hidden=true;
     $('diagnostic-progress-wrap').hidden=true;
-    $('diagnostic-last').textContent='';
+    diagnosticLast=null;$('diagnostic-last').textContent='';
     $('diagnostic-button-text').textContent='شروع آزمون';
   }
   function diagRow(name){
@@ -233,14 +239,17 @@
       if(!finished||completed!==checkNames.length)throw Error('آزمون ناقص ماند؛ دوباره تلاش کنید.');
       const httpsOK=results.get('HTTPS و IP خروجی').row.dataset.state==='pass';
       diagState(passed===completed?'pass':httpsOK?'partial':'fail',passed===completed?'همه آزمون‌ها موفق بودند':httpsOK?'اتصال با محدودیت':'آزمون اتصال ناموفق',passed===completed?'مسیر آزمایش‌شده قابل استفاده است.':httpsOK?'HTTPS برقرار است؛ نتایج ناموفق را بررسی کنید.':'آزمون HTTPS از مسیر انتخابی موفق نشد.');
-      $('diagnostic-last').textContent='آخرین آزمون: '+new Intl.DateTimeFormat('fa-IR',{hour:'2-digit',minute:'2-digit'}).format(new Date());
+      diagnosticLast=new Date();$('diagnostic-last').textContent='آخرین آزمون: '+portalDate(diagnosticLast,{hour:'2-digit',minute:'2-digit'});
     }catch(e){if(token===generation){for(const x of results.values())if(['running','pending'].includes(x.row.dataset.state)){x.row.dataset.state='skipped';x.icon.textContent='—';x.detail.textContent='انجام نشد';}diagState('fail','آزمون کامل نشد',e.message||'دریافت نتیجه ناموفق بود.');}}
     finally{diagnosticRunning=false;diagAbort=null;run.disabled=!wasKnown;if(token===generation){$('diagnostic-duration').textContent=diagnosticNumber(Math.round((performance.now()-started)/1000))+' ثانیه';$('diagnostic-button-text').textContent='آزمون مجدد';}}
   });}
   function showHistory(known,history){const box=$('exit-history');box.replaceChildren();if(!known||!history?.length){const p=document.createElement('p');p.className='empty-notice';p.textContent=known?'هنوز تغییر IP ثبت نشده است.':'برای مشاهده تاریخچه حساب را تأیید کنید.';box.append(p);return;}
     const reasons={first:'اولین خروجی ثبت‌شده',route:'انتخاب جدید پس از تغییر مسیر',fallback:'تلاش جایگزین موفق',changed:'خروجی متفاوت در اتصال جدید'};
-    for(const e of history){const row=document.createElement('div');row.className='history-row';const left=document.createElement('div');const ip=document.createElement('bdi');ip.textContent=e.IP;const detail=document.createElement('small');detail.textContent=[reasons[e.Reason]||reasons.changed,serviceLabels[e.Service],e.Protocol,displayRegion(e.Region)].filter(Boolean).join(' · ');left.append(ip,detail);const right=document.createElement('div');const latency=document.createElement('bdi');latency.textContent=e.LatencyMS>0?e.LatencyMS+' ms':'—';const time=document.createElement('time');time.dateTime=e.At;const date=new Date(e.At);time.textContent=Number.isNaN(date.getTime())?'—':new Intl.DateTimeFormat('fa-IR-u-ca-persian',{dateStyle:'short',timeStyle:'short'}).format(date);right.append(latency,time);row.append(left,right);box.append(row);}}
+    for(const e of history){const row=document.createElement('div');row.className='history-row';const left=document.createElement('div');const ip=document.createElement('bdi');ip.textContent=e.IP;const detail=document.createElement('small');detail.textContent=[reasons[e.Reason]||reasons.changed,serviceLabels[e.Service],e.Protocol,displayRegion(e.Region)].filter(Boolean).join(' · ');left.append(ip,detail);const right=document.createElement('div');const latency=document.createElement('bdi');latency.textContent=e.LatencyMS>0?e.LatencyMS+' ms':'—';const time=document.createElement('time');time.dateTime=e.At;const date=new Date(e.At);time.textContent=Number.isNaN(date.getTime())?'—':portalDate(date,{dateStyle:'short',timeStyle:'short'});right.append(latency,time);row.append(left,right);box.append(row);}}
   function display(data) {
+    if(data.TimeZone && validZone(data.TimeZone))displayZone=data.TimeZone;
+    $('usage-timezone').textContent=displayZone;
+    if(diagnosticLast && $('diagnostic-last'))$('diagnostic-last').textContent='آخرین آزمون: '+portalDate(diagnosticLast,{hour:'2-digit',minute:'2-digit'});
     const known = data.Known === true;
     showHistory(known,data.History);
     if(run){run.disabled=!known||diagnosticRunning;if(!known){generation++;diagAbort?.abort();diagReset();diagState('idle','حساب را تأیید کنید','برای اجرای آزمون، اطلاعات پروکسی خود را وارد کنید.');}else if(!wasKnown&&!diagnosticRunning){diagState('idle','کیفیت مسیر را بررسی کنید','آزمون دسترسی و سرعت مسیر انتخابی شما.');}}
