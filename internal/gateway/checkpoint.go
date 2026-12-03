@@ -16,6 +16,7 @@ const checkpointMaxAge = 24 * time.Hour
 const checkpointGrace = 5 * time.Minute
 
 type healthRecord struct {
+	Engine                                           string
 	Country                                          exitCountry
 	IP                                               netip.Addr
 	Verified, Next, SpeedAt                          time.Time
@@ -64,7 +65,7 @@ func (p *Pool) RestoreHealth(path string) error {
 	now := time.Now()
 	for id, r := range saved.Nodes {
 		n := p.nodes[id]
-		if n == nil {
+		if n == nil || r.Engine != "" && r.Engine != n.node.Engine() {
 			continue
 		}
 		if r.Failures < 0 || r.Failures > 1000000 || r.Latency < 0 || r.Jitter < 0 || r.Samples < 0 || r.CheckSamples < 0 || r.PassiveFailures < 0 || r.SuccessEWMA < 0 || r.SuccessEWMA > 1 {
@@ -122,7 +123,7 @@ func (p *Pool) saveHealth() error {
 		if n.verified.IsZero() && n.failures == 0 && !n.suspect {
 			continue
 		}
-		saved.Nodes[id] = healthRecord{Country: n.country, IP: n.ip, Verified: n.verified, Next: n.next, SpeedAt: n.speedAt, Latency: n.latency, Jitter: n.latencyJitter, Failures: n.failures, CheckSamples: n.checkSamples, Samples: n.samples, PassiveFailures: n.passiveFailures, Suspect: n.suspect, SuccessEWMA: n.successEWMA, MeasuredRate: n.measuredRate, SpeedBytes: n.speedBytes}
+		saved.Nodes[id] = healthRecord{Engine: n.node.Engine(), Country: n.country, IP: n.ip, Verified: n.verified, Next: n.next, SpeedAt: n.speedAt, Latency: n.latency, Jitter: n.latencyJitter, Failures: n.failures, CheckSamples: n.checkSamples, Samples: n.samples, PassiveFailures: n.passiveFailures, Suspect: n.suspect, SuccessEWMA: n.successEWMA, MeasuredRate: n.measuredRate, SpeedBytes: n.speedBytes}
 	}
 	p.mu.Unlock()
 	f, err := os.CreateTemp(filepath.Dir(path), ".health-*")

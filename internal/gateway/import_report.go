@@ -11,6 +11,7 @@ import (
 )
 
 type ImportIssue struct {
+	Category string `json:"category,omitempty"`
 	Position int    `json:"position"`
 	Format   string `json:"format"`
 	Protocol string `json:"protocol"`
@@ -37,7 +38,11 @@ func (r *ImportReport) reject(position int, format, protocol, reason string) {
 		r.OmittedIssues++
 		return
 	}
-	r.Issues = append(r.Issues, ImportIssue{position, format, protocol, reason})
+	category := "invalid"
+	if strings.HasPrefix(strings.ToLower(reason), "unsupported") || strings.HasPrefix(reason, "XHTTP requires") {
+		category = "unsupported"
+	}
+	r.Issues = append(r.Issues, ImportIssue{category, position, format, protocol, reason})
 }
 
 func importProtocol(s string) string {
@@ -58,15 +63,15 @@ func importCandidates(text string) ([]feed.Node, ImportReport, error) {
 	}
 	var candidates []feed.Node
 	if feed.IsClash(text) {
-		var rejected []int
+		var rejected []feed.ClashIssue
 		var err error
-		candidates, rejected, err = feed.ClashDetailed(text)
+		candidates, rejected, err = feed.ClashIssues(text)
 		if err != nil {
 			return nil, report, err
 		}
 		report.Received = len(candidates) + len(rejected)
-		for _, index := range rejected {
-			report.reject(index, "Clash", "unknown", "Invalid or unsupported Clash proxy")
+		for _, issue := range rejected {
+			report.reject(issue.Position, "Clash", importProtocol(issue.Protocol), issue.Reason)
 		}
 	} else if strings.HasPrefix(strings.TrimSpace(text), "{") {
 		var doc struct {
@@ -86,7 +91,7 @@ func importCandidates(text string) ([]feed.Node, ImportReport, error) {
 					Type string `json:"type"`
 				}
 				_ = json.Unmarshal(raw, &metadata)
-				report.reject(i+1, "JSON", importProtocol(metadata.Type), "Invalid or unsupported native outbound")
+				report.reject(i+1, "JSON", importProtocol(metadata.Type), err.Error())
 			} else {
 				candidates = append(candidates, n)
 			}
@@ -116,7 +121,7 @@ func importCandidates(text string) ([]feed.Node, ImportReport, error) {
 	seen := make(map[string]bool, len(candidates))
 	unique := candidates[:0]
 	for _, n := range candidates {
-		id := n.Key()
+		id := n.ImportKey()
 		if seen[id] {
 			report.Duplicates++
 			continue
@@ -164,6 +169,11 @@ func (p *Pool) ImportWithOwnership(text string, ids, added map[string]bool, limi
 		p.mu.Lock()
 		for _, n := range chunk {
 			id := n.Key()
+			if p.nodes[id] == nil {
+				if existing := p.importIDs[n.ImportKey()]; p.nodes[existing] != nil {
+					id = existing
+				}
+			}
 			if p.nodes[id] != nil {
 				report.AlreadyKnown++
 				if ids != nil {
@@ -189,6 +199,7 @@ func (p *Pool) ImportWithOwnership(text string, ids, added map[string]bool, limi
 		p.mu.Lock()
 		for id, n := range pending {
 			p.nodes[id] = n
+			p.importIDs[n.node.ImportKey()] = id
 			if added != nil {
 				added[id] = true
 				n.sourceDisabled = true

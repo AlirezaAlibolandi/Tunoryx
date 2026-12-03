@@ -7,11 +7,12 @@ import (
 )
 
 type Result struct {
+	LastCheckReason                                                            string
 	Region                                                                     string
 	Restored                                                                   bool
 	RealSuccessRate                                                            float64
 	RealSamples                                                                int
-	ID, Protocol, Status, IP, Server, Transport                                string
+	ID, Engine, Protocol, Status, IP, Server, Transport                        string
 	Port                                                                       uint16
 	TLS, Reality, Suspect                                                      bool
 	Latency, Speed, SpeedBytes, DownloadRate, UploadRate, Downloaded, Uploaded int64
@@ -44,6 +45,8 @@ func (p *Pool) resultLocked(id string, n *entry, live map[string]Result) Result 
 	r.ID = id
 	r.Region = nodeRegion(n)
 	r.Protocol = n.node.Type
+	r.Engine = n.node.Engine()
+	r.LastCheckReason = n.lastCheckReason
 	r.Status = p.status(n)
 	r.Suspect = n.suspect
 	r.Restored = !n.restoredUntil.IsZero() && p.freshLocked(n)

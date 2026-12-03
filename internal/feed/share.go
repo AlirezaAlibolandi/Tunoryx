@@ -138,3 +138,55 @@ func ssLink(u *url.URL) (Node, error) {
 	b, _ := json.Marshal(map[string]any{"type": "shadowsocks", "server": u.Hostname(), "server_port": port, "method": method, "password": pw})
 	return Native(b)
 }
+
+func hysteriaLink(u *url.URL, n Node, q url.Values) (Node, error) {
+	tls := map[string]any{"enabled": true}
+	cfg := map[string]any{"type": "hysteria2", "server": n.Host, "server_port": n.Port, "tls": tls}
+	if u.User == nil {
+		return Node{}, errors.New("Missing Hysteria2 password")
+	}
+	pw := u.User.Username()
+	if part, ok := u.User.Password(); ok {
+		pw += ":" + part
+	}
+	if pw == "" {
+		return Node{}, errors.New("Missing Hysteria2 password")
+	}
+	cfg["password"] = pw
+	for k, values := range q {
+		if len(values) != 1 {
+			return Node{}, errors.New("Duplicate query parameter")
+		}
+		v := values[0]
+		switch k {
+		case "sni":
+			if v != "" {
+				tls["server_name"] = v
+			}
+		case "insecure":
+			switch v {
+			case "1", "true":
+				tls["insecure"] = true
+			case "", "0", "false":
+			default:
+				return Node{}, errors.New("Invalid TLS options")
+			}
+		case "security":
+			if v != "tls" && v != "" {
+				return Node{}, errors.New("Unsupported security mode")
+			}
+		case "obfs", "obfs-password":
+			if q.Get("obfs") != "salamander" || q.Get("obfs-password") == "" {
+				return Node{}, errors.New("Unsupported Hysteria2 obfuscation")
+			}
+			cfg["obfs"] = map[string]string{"type": "salamander", "password": q.Get("obfs-password")}
+		default:
+			return Node{}, errors.New("Unsupported Hysteria2 option")
+		}
+	}
+	raw, err := json.Marshal(cfg)
+	if err != nil {
+		return Node{}, err
+	}
+	return Native(raw)
+}

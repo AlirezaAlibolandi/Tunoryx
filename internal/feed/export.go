@@ -106,6 +106,8 @@ func ShareLink(n Node) (string, bool) {
 			u.User = url.User(n.User)
 			if n.Type == "vless" {
 				q.Set("encryption", "none")
+				put("encryption", n.Encryption)
+				put("headerType", n.TCPHeader)
 			}
 			security := "none"
 			if n.TLS {
@@ -120,7 +122,7 @@ func ShareLink(n Node) (string, bool) {
 				transport = "tcp"
 			}
 			q.Set("type", transport)
-			for k, v := range map[string]string{"fp": n.Fingerprint, "pbk": n.PublicKey, "sid": n.ShortID, "sni": n.SNI, "path": n.Path, "host": n.Header, "serviceName": n.Service, "flow": n.Flow, "mode": n.Mode, "spx": n.SpiderX, "alpn": n.ALPN, "fm": n.Mask, "extra": n.Extra, "packetEncoding": n.PacketEncoding} {
+			for k, v := range map[string]string{"pcs": n.CertPin, "authority": n.Authority, "fp": n.Fingerprint, "pbk": n.PublicKey, "sid": n.ShortID, "sni": n.SNI, "path": n.Path, "host": n.Header, "serviceName": n.Service, "flow": n.Flow, "mode": n.Mode, "spx": n.SpiderX, "alpn": n.ALPN, "fm": n.Mask, "extra": n.Extra, "packetEncoding": n.PacketEncoding} {
 				put(k, v)
 			}
 			if n.Insecure {

@@ -8,7 +8,7 @@ func TestLinks(t *testing.T) {
 			t.Fatal(link, e)
 		}
 	}
-	for _, s := range []string{"trojan://pw@host:443?allowInsecure=1", "http://host:12?plugin=1", "vless://id@host:12?type=unknown"} {
+	for _, s := range []string{"trojan://pw@host:443?allowInsecure=invalid", "http://host:12?plugin=1", "vless://id@host:12?type=unknown"} {
 		if _, e := Parse(s); e == nil {
 			t.Fatal(s)
 		}
@@ -25,7 +25,7 @@ func TestVLESSRealityTCPHeaderNone(t *testing.T) {
 	if err != nil || node != expected || !node.Reality || node.Transport != "" || node.Fingerprint != "firefox" {
 		t.Fatal(node, err)
 	}
-	for _, suffix := range []string{"&headerType=http", "&headerType=none&headerType=none"} {
+	for _, suffix := range []string{"&headerType=invalid", "&headerType=none&headerType=none"} {
 		if _, err := Parse(base + suffix); err == nil {
 			t.Fatalf("unexpectedly accepted %s", suffix)
 		}
@@ -42,6 +42,21 @@ func TestExtendedSubscriptionTransports(t *testing.T) {
 	for _, link := range links {
 		if _, err := Parse(link); err != nil {
 			t.Errorf("unexpected parse failure: %v", err)
+		}
+	}
+}
+
+func TestSubscriptionEngineCompatibility(t *testing.T) {
+	for _, test := range []struct{ link, engine string }{
+		{"hysteria2://pass@host:443?sni=example.org", "sing-box"},
+		{"hy2://pass@host?obfs=salamander&obfs-password=test", "sing-box"},
+		{"trojan://pass@host:443?allowInsecure=0&insecure=0&headerType=none", "sing-box"},
+		{"vless://id@host:443?type=tcp&security=tls&headerType=http&host=front.example", "xray"},
+		{"vless://id@host:443?type=grpc&security=reality&pbk=key&spx=/", "xray"},
+	} {
+		n, err := Parse(test.link)
+		if err != nil || n.Engine() != test.engine {
+			t.Fatal(test.engine, err)
 		}
 	}
 }

@@ -3,6 +3,7 @@ package feed
 import (
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +14,10 @@ import (
 )
 
 type Node struct {
+	CertPin                                                     string `json:"certPin,omitempty"`
+	Authority                                                   string `json:"authority,omitempty"`
+	Encryption                                                  string `json:"encryption,omitempty"`
+	TCPHeader                                                   string `json:"tcpHeader,omitempty"`
 	PacketEncoding                                              string `json:"packetEncoding,omitempty"`
 	ALPN                                                        string `json:"alpn,omitempty"`
 	Insecure                                                    bool   `json:"insecure,omitempty"`
@@ -28,6 +33,15 @@ type Node struct {
 	Port                                                        uint16
 	User, Password, SNI, Transport, Path, Header, Flow, Service string
 	TLS                                                         bool
+}
+
+const EngineXray = "xray"
+
+func (n Node) Engine() string {
+	if n.CertPin != "" || n.Authority != "" || n.Type == "vless" && (n.Encryption != "" || n.TCPHeader != "" || n.Transport == "xhttp" || n.Reality && n.SpiderX != "") {
+		return EngineXray
+	}
+	return "sing-box"
 }
 
 func (n Node) Key() string {
@@ -65,7 +79,11 @@ func Parse(s string) (Node, error) {
 	}
 	n.Type = u.Scheme
 	n.Host = strings.ToLower(u.Hostname())
-	port, e := strconv.ParseUint(u.Port(), 10, 16)
+	portText := u.Port()
+	if portText == "" && (n.Type == "hy2" || n.Type == "hysteria2") {
+		portText = "443"
+	}
+	port, e := strconv.ParseUint(portText, 10, 16)
 	if e != nil || port == 0 {
 		return n, errors.New("Invalid server port")
 	}
@@ -79,6 +97,8 @@ func Parse(s string) (Node, error) {
 		return n, e
 	}
 	switch n.Type {
+	case "hy2", "hysteria2":
+		return hysteriaLink(u, n, q)
 	case "https":
 		n.Type = "http"
 		n.TLS = true
@@ -103,6 +123,8 @@ func Parse(s string) (Node, error) {
 			switch k {
 			case "security":
 				switch v[0] {
+				case "":
+					continue
 				case "reality":
 					n.TLS = true
 					n.Reality = true
@@ -144,8 +166,8 @@ func Parse(s string) (Node, error) {
 			case "alpn":
 				n.ALPN = v[0]
 			case "allowInsecure", "insecure":
-				if n.Type != "vless" {
-					return n, bad
+				if other := q.Get("allowInsecure"); k == "insecure" && other != "" && other != v[0] {
+					return n, errors.New("Conflicting TLS options")
 				}
 				switch v[0] {
 				case "0", "false", "":
@@ -177,12 +199,18 @@ func Parse(s string) (Node, error) {
 					return n, bad
 				}
 				var extra map[string]json.RawMessage
-				if json.Unmarshal([]byte(v[0]), &extra) != nil {
+				if json.Unmarshal([]byte(v[0]), &extra) != nil || extra == nil {
 					return n, bad
 				}
 				for key := range extra {
 					if key != "xmux" && key != "xPaddingBytes" && key != "mode" {
 						return n, bad
+					}
+				}
+				if mode, ok := extra["mode"]; ok {
+					var value string
+					if json.Unmarshal(mode, &value) != nil || !validXHTTPMode(value) {
+						return n, errors.New("Unsupported XHTTP mode")
 					}
 				}
 				raw, _ := json.Marshal(extra)
@@ -195,32 +223,53 @@ func Parse(s string) (Node, error) {
 					return n, errors.New("Duplicate query parameter")
 				}
 				n.PacketEncoding = v[0]
+			case "pcs":
+				pin := strings.ReplaceAll(v[0], ":", "")
+				raw, err := hex.DecodeString(pin)
+				if err != nil || len(raw) != 32 {
+					return n, errors.New("Invalid certificate SHA-256 pin")
+				}
+				n.CertPin = strings.ToLower(pin)
 			case "authority":
-				if q.Get("type") != "grpc" || v[0] != "" {
+				if q.Get("type") != "grpc" {
 					return n, errors.New("Unsupported gRPC authority")
 				}
+				n.Authority = v[0]
 			case "headerType":
-				if n.Type != "vless" || (v[0] != "none" && v[0] != "") {
+				if n.Type == "vless" && v[0] == "http" && (q.Get("type") == "" || q.Get("type") == "raw" || q.Get("type") == "tcp") {
+					n.TCPHeader = "http"
+					break
+				}
+				if v[0] != "none" && v[0] != "" {
 					return n, errors.New("Unsupported TCP header type")
 				}
 			case "encryption":
-				if n.Type != "vless" || v[0] != "none" {
+				if n.Type == "vless" && strings.HasPrefix(v[0], "mlkem768x25519plus.") {
+					n.Encryption = v[0]
+					break
+				}
+				if n.Type != "vless" || (v[0] != "none" && v[0] != "") {
 					return n, errors.New("Unsupported encryption option")
 				}
 			default:
 				return n, errors.New("Unsupported query parameter")
 			}
 		}
+		if n.Transport == "xhttp" && n.Type != "vless" {
+			return n, errors.New("XHTTP requires VLESS in Tunoryx")
+		}
 		switch n.Transport {
 		case "tcp", "raw", "":
 			n.Transport = ""
-			n.Header = ""
-			n.Path = ""
+			if n.TCPHeader == "" {
+				n.Header = ""
+				n.Path = ""
+			}
 		case "ws", "grpc", "httpupgrade", "xhttp":
 		default:
 			return n, errors.New("Unsupported transport")
 		}
-		if n.Flow != "" && n.Type != "vless" || n.Service != "" && n.Transport != "grpc" || (n.Path != "" || n.Header != "") && n.Transport != "ws" && n.Transport != "httpupgrade" && n.Transport != "xhttp" || n.SNI != "" && !n.TLS {
+		if n.Flow != "" && n.Type != "vless" || n.Service != "" && n.Transport != "grpc" || (n.Path != "" || n.Header != "") && n.TCPHeader == "" && n.Transport != "ws" && n.Transport != "httpupgrade" && n.Transport != "xhttp" || n.SNI != "" && !n.TLS {
 			return n, bad
 		}
 	default:
@@ -238,7 +287,24 @@ func Parse(s string) (Node, error) {
 	if n.TLS && n.SNI == "" {
 		n.SNI = n.Host
 	}
+	if n.CertPin != "" && (!n.TLS || n.Reality) {
+		return n, errors.New("Certificate pin requires TLS")
+	}
+	if n.Engine() == EngineXray && n.PacketEncoding == "packetaddr" {
+		return n, errors.New("Unsupported Xray packet encoding")
+	}
+	if n.Transport == "xhttp" && !validXHTTPMode(n.Mode) {
+		return n, errors.New("Unsupported XHTTP mode")
+	}
 	return n, nil
+}
+
+func validXHTTPMode(mode string) bool {
+	switch mode {
+	case "", "auto", "packet-up", "stream-up", "stream-one":
+		return true
+	}
+	return false
 }
 
 func parseLinkQuery(raw, protocol string) (url.Values, error) {

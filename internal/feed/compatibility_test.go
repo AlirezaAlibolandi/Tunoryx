@@ -29,7 +29,7 @@ func TestImportCompatibility(t *testing.T) {
 	if _, err := Parse("vmess://" + base64.RawStdEncoding.EncodeToString([]byte(vm))); err != nil {
 		t.Fatal(err)
 	}
-	for _, link := range []string{base + "&packetEncoding=unknown", base + "&sni=%3", base + "&headerType=http", base + "&host=%3&host=abc", "vless://id@example.org:443?type=ws&host=%3", "vless://id@example.org:443?type=grpc&authority=example.org"} {
+	for _, link := range []string{base + "&packetEncoding=unknown", base + "&sni=%3", base + "&headerType=invalid", base + "&host=%3&host=abc", "vless://id@example.org:443?type=ws&host=%3", "vless://id@example.org:443?type=ws&authority=example.org"} {
 		if _, err := Parse(link); err == nil {
 			t.Fatal("invalid link accepted")
 		}

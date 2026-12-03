@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -20,6 +21,7 @@ import (
 )
 
 type entry struct {
+	lastCheckReason                                string
 	sourceDisabled                                 bool
 	autoRates                                      map[string]autoRate
 	country                                        exitCountry
@@ -63,6 +65,7 @@ type Pool struct {
 	resources                                                          ResourceSettings
 	queue                                                              schedule
 	resolveHost                                                        func(context.Context, string) (string, error)
+	importIDs                                                          map[string]string
 	importMu                                                           sync.Mutex
 	leases                                                             map[string]Lease
 	claims                                                             map[netip.Addr]string
@@ -101,7 +104,7 @@ type Stats struct {
 }
 
 func New(ctx context.Context, db *storage.DB, probe string, maximum int) (*Pool, error) {
-	p := &Pool{resolveHost: newDNSCache(resolve).lookup, db: db, engine: singbox.New(ctx), nodes: map[string]*entry{}, busy: map[netip.Addr]bool{}, limit: min(4, maximum), maximum: maximum, probe: probe}
+	p := &Pool{importIDs: map[string]string{}, resolveHost: newDNSCache(resolve).lookup, db: db, engine: singbox.New(ctx), nodes: map[string]*entry{}, busy: map[netip.Addr]bool{}, limit: min(4, maximum), maximum: maximum, probe: probe}
 	rows, e := db.Load()
 	if e != nil {
 		return nil, e
@@ -110,6 +113,10 @@ func New(ctx context.Context, db *storage.DB, probe string, maximum int) (*Pool,
 		var n feed.Node
 		if e = json.Unmarshal([]byte(s), &n); e != nil {
 			return nil, e
+		}
+		key := n.ImportKey()
+		if existing := p.importIDs[key]; existing == "" || id < existing {
+			p.importIDs[key] = id
 		}
 		p.nodes[id] = &entry{node: n, next: time.Now()}
 		heap.Push(&p.queue, p.nodes[id])
@@ -450,14 +457,34 @@ func (p *Pool) check(ctx context.Context, n *entry) {
 	cl := http.Client{Transport: tr, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	req, e := http.NewRequestWithContext(ctx, "GET", probe, nil)
 	var ip netip.Addr
+	reason := "Probe request failed"
+	inconclusive := false
 	if e == nil {
-		resp, e := cl.Do(req)
-		if e == nil {
+		resp, err := cl.Do(req)
+		if err != nil {
+			var dnsErr *net.DNSError
+			switch {
+			case errors.Is(err, singbox.ErrXrayUnavailable):
+				reason = "Xray executable unavailable"
+				inconclusive = true
+			case errors.As(err, &dnsErr):
+				reason = "DNS lookup failed"
+			case errors.Is(err, context.DeadlineExceeded):
+				reason = "Health check timed out"
+			}
+		} else {
 			defer resp.Body.Close()
-			if resp.StatusCode == 200 {
-				b, e := io.ReadAll(io.LimitReader(resp.Body, 128))
-				if e == nil {
+			if resp.StatusCode != http.StatusOK {
+				reason = fmt.Sprintf("Probe HTTP %d", resp.StatusCode)
+				inconclusive = true
+			} else {
+				b, readErr := io.ReadAll(io.LimitReader(resp.Body, 128))
+				if readErr == nil {
 					ip, _ = netip.ParseAddr(strings.TrimSpace(string(b)))
+				}
+				if !public(ip) {
+					reason = "Probe returned no public IP"
+					inconclusive = true
 				}
 			}
 		}
@@ -480,6 +507,11 @@ func (p *Pool) check(ctx context.Context, n *entry) {
 		n.next = time.Now().Add(10 * time.Second)
 		return
 	}
+	n.lastCheckReason = reason
+	if inconclusive {
+		n.next = time.Now().Add(time.Minute)
+		return
+	}
 	p.checkpointDirty = true
 	n.suspect = false
 	n.restoredUntil = time.Time{}
@@ -488,6 +520,7 @@ func (p *Pool) check(ctx context.Context, n *entry) {
 	n.country = exitCountry{}
 	n.ip = netip.Addr{}
 	if public(ip) {
+		n.lastCheckReason = ""
 		n.ip = ip.Unmap()
 		if country.valid(time.Now()) {
 			n.country = country

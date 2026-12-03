@@ -13,25 +13,45 @@ func Clash(text string) ([]Node, int, error) {
 }
 
 func ClashDetailed(text string) ([]Node, []int, error) {
-	var doc struct {
-		Proxies []map[string]any `yaml:"proxies"`
+	nodes, issues, err := ClashIssues(text)
+	indexes := make([]int, 0, len(issues))
+	for _, issue := range issues {
+		indexes = append(indexes, issue.Position)
 	}
-	if e := yaml.Unmarshal([]byte(text), &doc); e != nil {
-		return nil, nil, e
+	return nodes, indexes, err
+}
+
+type ClashIssue struct {
+	Position         int
+	Protocol, Reason string
+}
+
+func ClashIssues(text string) ([]Node, []ClashIssue, error) {
+	var doc struct {
+		Proxies []yaml.Node `yaml:"proxies"`
+	}
+	if err := yaml.Unmarshal([]byte(text), &doc); err != nil {
+		return nil, nil, errors.New("Invalid Clash document")
 	}
 	var nodes []Node
-	bad := []int{}
-	for index, m := range doc.Proxies {
-		n, e := clashNode(m)
-		if e != nil {
-			bad = append(bad, index+1)
-		} else {
-			name, _ := m["name"].(string)
-			n.Country = FlagCountry(name)
-			nodes = append(nodes, n)
+	var issues []ClashIssue
+	for i, raw := range doc.Proxies {
+		var m map[string]any
+		if err := raw.Decode(&m); err != nil || m == nil {
+			issues = append(issues, ClashIssue{i + 1, "unknown", "Invalid Clash proxy"})
+			continue
 		}
+		n, err := clashNode(m)
+		if err != nil {
+			typ, _ := m["type"].(string)
+			issues = append(issues, ClashIssue{i + 1, typ, err.Error()})
+			continue
+		}
+		name, _ := m["name"].(string)
+		n.Country = FlagCountry(name)
+		nodes = append(nodes, n)
 	}
-	return nodes, bad, nil
+	return nodes, issues, nil
 }
 func clashNode(m map[string]any) (Node, error) {
 	var n Node
@@ -67,6 +87,36 @@ func clashNode(m map[string]any) (Node, error) {
 			}
 		case "tls":
 			tls["enabled"] = v
+		case "client-fingerprint":
+			tls["utls"] = map[string]any{"enabled": true, "fingerprint": v}
+		case "reality-opts":
+			r, ok := v.(map[string]any)
+			if !ok {
+				return n, errors.New("Invalid REALITY options")
+			}
+			settings := map[string]any{"enabled": true}
+			for key, val := range r {
+				switch key {
+				case "public-key":
+					settings["public_key"] = val
+				case "short-id":
+					settings["short_id"] = val
+				default:
+					return n, errors.New("Unsupported REALITY field")
+				}
+			}
+			tls["reality"] = settings
+		case "grpc-opts":
+			opts, ok := v.(map[string]any)
+			if !ok {
+				return n, errors.New("Invalid gRPC options")
+			}
+			for key, val := range opts {
+				if key != "grpc-service-name" {
+					return n, errors.New("Unsupported gRPC field")
+				}
+				transport["service_name"] = val
+			}
 		case "servername", "sni":
 			tls["server_name"] = v
 		case "alpn":
@@ -91,10 +141,10 @@ func clashNode(m map[string]any) (Node, error) {
 				transport[key] = val
 			}
 		default:
-			return n, bad
+			return n, errors.New("Unsupported Clash field")
 		}
 	}
-	if typ == "trojan" || typ == "hysteria2" || typ == "tuic" {
+	if tls["reality"] != nil || typ == "trojan" || typ == "hysteria2" || typ == "tuic" {
 		if _, ok := tls["enabled"]; !ok {
 			tls["enabled"] = true
 		}
