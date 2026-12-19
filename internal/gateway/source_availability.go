@@ -8,6 +8,10 @@ import (
 func (p *Pool) SetSourceDisabled(disabled map[string]bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	p.setSourceDisabledLocked(disabled)
+}
+
+func (p *Pool) setSourceDisabledLocked(disabled map[string]bool) {
 	for id, n := range p.nodes {
 		next := disabled[id]
 		if n.sourceDisabled == next {
@@ -15,6 +19,8 @@ func (p *Pool) SetSourceDisabled(disabled map[string]bool) {
 		}
 		n.sourceDisabled = next
 		n.generation++
+		n.serviceResults = nil
+		n.serviceQueued = nil
 		p.checkpointDirty = true
 		if next {
 			if n.queueIndex > 0 {

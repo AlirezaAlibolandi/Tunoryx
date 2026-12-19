@@ -76,6 +76,7 @@ func (p *Pool) recordRouteFailure(r intelligentRoute, n *entry, generation uint6
 	}
 	now := time.Now()
 	p.recordDestinationLocked(r, n.node.Key(), ip, now, false, 0)
+	p.invalidateServiceLocked(n, r.Family)
 	if !n.checking && n.next.After(now.Add(15*time.Second)) {
 		n.next = now.Add(15 * time.Second)
 		p.enqueueLocked(n)

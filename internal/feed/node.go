@@ -14,6 +14,8 @@ import (
 )
 
 type Node struct {
+	EarlyData                                                   uint32 `json:"earlyData,omitempty"`
+	EarlyDataHeader                                             string `json:"earlyDataHeader,omitempty"`
 	CertPin                                                     string `json:"certPin,omitempty"`
 	Authority                                                   string `json:"authority,omitempty"`
 	Encryption                                                  string `json:"encryption,omitempty"`
@@ -59,6 +61,23 @@ func Decode(s string) (string, bool) {
 }
 func Parse(s string) (Node, error) {
 	var n Node
+	s = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(s), "\ufeff"))
+	if strings.HasPrefix(s, "ss://") {
+		address, fragment, _ := strings.Cut(s, "#")
+		payload := strings.TrimPrefix(address, "ss://")
+		if !strings.Contains(payload, "@") && !strings.Contains(payload, "?") {
+			if decoded, ok := Decode(payload); ok {
+				at := strings.LastIndex(decoded, "@")
+				if at > 0 {
+					method, password, ok := strings.Cut(decoded[:at], ":")
+					if ok {
+						u := url.URL{Scheme: "ss", User: url.UserPassword(method, password), Host: decoded[at+1:], Fragment: fragment}
+						s = u.String()
+					}
+				}
+			}
+		}
+	}
 	if strings.HasPrefix(s, "vmess://") {
 		return vmessLink(s)
 	}
@@ -161,12 +180,28 @@ func Parse(s string) (Node, error) {
 				} else if v[0] != "" && !(q.Get("type") == "grpc" && v[0] == "gun") {
 					return n, errors.New("Unsupported transport mode")
 				}
+			case "ed":
+				if q.Get("type") != "ws" {
+					return n, bad
+				}
+				if v[0] != "" {
+					value, err := strconv.ParseUint(v[0], 10, 32)
+					if err != nil || value > 65535 {
+						return n, bad
+					}
+					n.EarlyData = uint32(value)
+				}
+			case "eh":
+				if q.Get("type") != "ws" || strings.ContainsAny(v[0], "\r\n: ") {
+					return n, bad
+				}
+				n.EarlyDataHeader = v[0]
 			case "spx":
 				n.SpiderX = v[0]
 			case "alpn":
 				n.ALPN = v[0]
-			case "allowInsecure", "insecure":
-				if other := q.Get("allowInsecure"); k == "insecure" && other != "" && other != v[0] {
+			case "allowInsecure", "insecure", "allowinsecure":
+				if other := q.Get("allowInsecure"); k != "allowInsecure" && other != "" && other != v[0] {
 					return n, errors.New("Conflicting TLS options")
 				}
 				switch v[0] {
@@ -290,6 +325,9 @@ func Parse(s string) (Node, error) {
 	if n.CertPin != "" && (!n.TLS || n.Reality) {
 		return n, errors.New("Certificate pin requires TLS")
 	}
+	if n.Engine() == EngineXray && (n.EarlyData != 0 || n.EarlyDataHeader != "") {
+		return n, errors.New("Unsupported Xray websocket early data")
+	}
 	if n.Engine() == EngineXray && n.PacketEncoding == "packetaddr" {
 		return n, errors.New("Unsupported Xray packet encoding")
 	}
@@ -335,6 +373,13 @@ func parseLinkQuery(raw, protocol string) (url.Values, error) {
 	q, err := url.ParseQuery(strings.Join(parts, "&"))
 	if err != nil {
 		return nil, errors.New("Malformed query encoding")
+	}
+	if values, ok := q["allowinsecure"]; ok {
+		if other, exists := q["allowInsecure"]; exists && (len(other) != 1 || len(values) != 1 || other[0] != values[0]) {
+			return nil, errors.New("Conflicting TLS options")
+		}
+		q["allowInsecure"] = values
+		delete(q, "allowinsecure")
 	}
 	return q, nil
 }

@@ -16,6 +16,9 @@ const checkpointMaxAge = 24 * time.Hour
 const checkpointGrace = 5 * time.Minute
 
 type healthRecord struct {
+	LastCheckAt                                      time.Time
+	LastCheckReason                                  string
+	Inconclusive                                     bool
 	Engine                                           string
 	Country                                          exitCountry
 	IP                                               netip.Addr
@@ -28,6 +31,7 @@ type healthRecord struct {
 }
 
 type healthCheckpoint struct {
+	ServicePools map[string]map[string]serviceResult `json:"servicePools,omitempty"`
 	Version      int
 	Probe        string
 	Nodes        map[string]healthRecord
@@ -72,6 +76,9 @@ func (p *Pool) RestoreHealth(path string) error {
 			continue
 		}
 		n.failures, n.suspect = r.Failures, r.Suspect
+		if !r.LastCheckAt.After(now) {
+			n.lastCheckAt, n.lastCheckReason, n.inconclusive = r.LastCheckAt, r.LastCheckReason, r.Inconclusive
+		}
 		n.latency, n.latencyJitter = r.Latency, r.Jitter
 		n.samples, n.checkSamples, n.passiveFailures, n.successEWMA = r.Samples, r.CheckSamples, r.PassiveFailures, r.SuccessEWMA
 		if r.MeasuredRate > 0 && r.SpeedBytes > 0 && !r.SpeedAt.After(now) && now.Sub(r.SpeedAt) <= checkpointMaxAge {
@@ -94,10 +101,11 @@ func (p *Pool) RestoreHealth(path string) error {
 			n.next = time.Time{}
 		} else if r.Suspect {
 			n.next = time.Time{}
-		} else if r.Failures > 0 {
+		} else if r.Failures > 0 || r.Inconclusive {
 			n.next = minTime(r.Next, now.Add(time.Duration(p.healthLocked().MaxBackoffSeconds)*time.Second))
 		}
 	}
+	p.restoreServicePoolsLocked(saved, now)
 	heap.Init(&p.queue)
 	return nil
 }
@@ -119,11 +127,12 @@ func (p *Pool) saveHealth() error {
 	saved := healthCheckpoint{Version: 1, Probe: p.probeLocked(), Nodes: make(map[string]healthRecord)}
 	p.snapshotAutoLocked(&saved, time.Now())
 	p.snapshotDestinationsLocked(&saved, time.Now())
+	p.snapshotServicePoolsLocked(&saved, time.Now())
 	for id, n := range p.nodes {
-		if n.verified.IsZero() && n.failures == 0 && !n.suspect {
+		if n.verified.IsZero() && n.failures == 0 && !n.suspect && n.lastCheckAt.IsZero() {
 			continue
 		}
-		saved.Nodes[id] = healthRecord{Engine: n.node.Engine(), Country: n.country, IP: n.ip, Verified: n.verified, Next: n.next, SpeedAt: n.speedAt, Latency: n.latency, Jitter: n.latencyJitter, Failures: n.failures, CheckSamples: n.checkSamples, Samples: n.samples, PassiveFailures: n.passiveFailures, Suspect: n.suspect, SuccessEWMA: n.successEWMA, MeasuredRate: n.measuredRate, SpeedBytes: n.speedBytes}
+		saved.Nodes[id] = healthRecord{LastCheckAt: n.lastCheckAt, LastCheckReason: n.lastCheckReason, Inconclusive: n.inconclusive, Engine: n.node.Engine(), Country: n.country, IP: n.ip, Verified: n.verified, Next: n.next, SpeedAt: n.speedAt, Latency: n.latency, Jitter: n.latencyJitter, Failures: n.failures, CheckSamples: n.checkSamples, Samples: n.samples, PassiveFailures: n.passiveFailures, Suspect: n.suspect, SuccessEWMA: n.successEWMA, MeasuredRate: n.measuredRate, SpeedBytes: n.speedBytes}
 	}
 	p.mu.Unlock()
 	f, err := os.CreateTemp(filepath.Dir(path), ".health-*")

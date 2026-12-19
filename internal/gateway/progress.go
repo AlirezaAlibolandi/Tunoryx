@@ -21,6 +21,7 @@ type Result struct {
 }
 type Progress struct {
 	Pending, Checking, Healthy, Failed, Disabled, Unique, Total int
+	Expired, Inconclusive                                       int
 	Results                                                     []Result
 	Active, SpeedSamples, LatencySamples                        int
 	AverageLatency, AverageSpeed, DownloadRate, UploadRate      int64
@@ -34,8 +35,12 @@ func (p *Pool) status(n *entry) string {
 		return "checking"
 	case p.freshLocked(n):
 		return "healthy"
+	case n.inconclusive:
+		return "inconclusive"
 	case n.suspect || n.failures > 0:
 		return "failed"
+	case !n.verified.IsZero():
+		return "expired"
 	default:
 		return "pending"
 	}
@@ -117,6 +122,10 @@ func (p *Pool) Progress(ids []string) Progress {
 			v.Failed++
 		case "disabled":
 			v.Disabled++
+		case "expired":
+			v.Expired++
+		case "inconclusive":
+			v.Inconclusive++
 		default:
 			v.Pending++
 		}

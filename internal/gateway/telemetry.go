@@ -368,7 +368,7 @@ func (p *Pool) SpeedTest(ctx context.Context, id, endpoint string) error {
 	}
 	p.mu.Lock()
 	n := p.nodes[id]
-	if n == nil || !p.freshLocked(n) || p.speedTesting || p.checking >= p.capacity() || (len(p.busy) > 0 || len(p.connections) > 0) || p.claims[n.ip] != "" {
+	if n == nil || !p.freshLocked(n) || p.speedTesting || p.checking+p.serviceChecking >= p.capacity() || (len(p.busy) > 0 || len(p.connections) > 0) || p.claims[n.ip] != "" {
 		p.mu.Unlock()
 		return errors.New("speed test unavailable or busy")
 	}

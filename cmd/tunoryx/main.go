@@ -246,6 +246,11 @@ func run() error {
 		return e
 	}
 	subscriptions.routes(mux)
+	servicePools, e := newServicePoolController(c.Data, p)
+	if e != nil {
+		return e
+	}
+	servicePools.routes(mux)
 	healthyShare, e := newHealthyShare(c.Data, p.HealthyShareNodes)
 	if e != nil {
 		return e

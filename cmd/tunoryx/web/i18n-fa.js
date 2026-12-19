@@ -1422,3 +1422,47 @@ Object.assign(window.TunoryxPersian,{"Date and time in the configured time zone 
 Object.assign(window.TunoryxPersian,{"This browser does not support the configured time zone. Showing UTC.":"مرورگر از منطقه زمانی تنظیم‌شده پشتیبانی نمی‌کند؛ ساعت بر اساس UTC نمایش داده می‌شود."});
 
 Object.assign(window.TunoryxPersian,{"Zero means unlimited. Quotas count both directions and reset at local calendar boundaries.": "صفر یعنی نامحدود. سهمیه شامل هر دو جهت است و در مرز روز یا ماه منطقه زمانی تنظیم‌شده بازنشانی می‌شود.", "The daily limit pauses new background checks; running checks can exceed it. Resets at local midnight.": "پس از رسیدن به سقف، آزمون جدید آغاز نمی‌شود. آزمون‌های در حال اجرا ممکن است از سقف عبور کنند. بازنشانی در نیمه‌شب منطقه زمانی تنظیم‌شده.", "Periods follow the configured time zone. Custom ranges are inclusive and limited to 366 days.": "بازه‌ها مطابق منطقه زمانی تنظیم‌شده هستند. بازه سفارشی شامل هر دو تاریخ و حداکثر ۳۶۶ روز است.", "Historical buckets crossing local time boundaries are estimated; lifetime totals are unchanged.": "تفکیک سوابق قدیمی در مرزهای زمانی به‌صورت تخمینی است؛ مجموع کل مصرف تغییر نمی‌کند.", "Some historical period totals are estimated.": "بخشی از مجموع مصرف دوره‌های قبلی تخمینی است.", "Dates, traffic reports, testing budgets and client quota resets follow this time zone. Historical data with coarse time buckets may be estimated.": "تاریخ‌ها، آمار مصرف، بودجه آزمون‌ها و بازنشانی سهمیه‌ها مطابق این منطقه زمانی هستند. تفکیک سوابق قدیمی ممکن است تخمینی باشد.", "Hourly and daily proxy tunnel traffic, grouped in the configured time zone. Historical coarse buckets may be estimated.": "تاریخچه ساعتی و روزانه ترافیک تونل براساس منطقه زمانی تنظیم‌شده. تفکیک سوابق قدیمی ممکن است تخمینی باشد.", "Download / Upload": "دانلود / آپلود"});
+Object.assign(window.TunoryxPersian,{
+"Service pools":"استخر سرویس‌ها",
+"Subscription configurations are tested in the background. Ready exits are used by intelligent routing.":"کانفیگ‌های اشتراک در پس‌زمینه تست می‌شوند. مسیریابی هوشمند از خروجی‌های آماده استفاده می‌کند.",
+"Activate intelligent routing":"فعال‌سازی مسیریابی هوشمند",
+"Use intelligent routing as the default mode?":"حالت مسیریابی پیش‌فرض به هوشمند تغییر کند؟",
+"Intelligent routing enabled.":"مسیریابی هوشمند فعال شد.",
+"Enabled services":"سرویس‌های فعال",
+"Ready configurations":"کانفیگ‌های آماده",
+"Pending tests":"تست‌های در انتظار",
+"Running tests":"تست‌های در حال اجرا",
+"Service configurations":"کانفیگ‌های سرویس",
+"Service pool settings":"تنظیمات استخر سرویس",
+"Enable service tests":"فعال‌سازی تست سرویس‌ها",
+"Require ready configurations":"الزام استفاده از کانفیگ آماده",
+"Retest interval (minutes)":"فاصله تست مجدد (دقیقه)",
+"Failure retry (minutes)":"تکرار تست ناموفق (دقیقه)",
+"Test timeout (seconds)":"مهلت تست (ثانیه)",
+"Strict mode refuses unverified exits for enabled services. Turn it off to allow fallback when no ready exit is available.":"حالت سخت‌گیرانه خروجی تأییدنشده را برای سرویس‌های فعال نمی‌پذیرد. برای استفاده از کانفیگ جایگزین در نبود خروجی آماده، این گزینه را خاموش کنید.",
+"Retest service":"تست مجدد سرویس",
+"Retest":"تست مجدد",
+"Service retest queued.":"تست مجدد در صف قرار گرفت.",
+"HTTP status":"وضعیت HTTP",
+"Last test":"آخرین تست",
+"Awaiting health":"در انتظار تأیید سلامت",
+"Expired":"منقضی",
+"Engine unavailable":"موتور در دسترس نیست",
+"Unexpected response":"پاسخ غیرمنتظره",
+"Response read failed":"خواندن پاسخ ناموفق بود",
+"Service test timed out":"مهلت تست سرویس پایان یافت",
+"Invalid service pool settings":"تنظیمات استخر سرویس نامعتبر است",
+"Could not save service pool settings":"ذخیره تنظیمات استخر سرویس ناموفق بود",
+"Service or subscription configuration unavailable":"سرویس یا کانفیگ اشتراک در دسترس نیست",
+"Service tests":"تست سرویس‌ها",
+"Ready":"آماده",
+"Failed":"ناموفق",
+"Pending":"در انتظار",
+"Checking":"در حال تست"
+});
+
+Object.assign(window.TunoryxPersian,{"Ready · Checking":"آماده · در حال تست","Ready · Queued":"آماده · در صف تست","Ready service/configuration pairs":"زوج‌های سرویس/کانفیگ آماده","Client connection failed":"اتصال کاربر ناموفق بود"});
+
+Object.assign(window.TunoryxPersian,{"Filter services":"جستجوی سرویس‌ها"});
+
+Object.assign(window.TunoryxPersian,{"Active configurations":"کانفیگ‌های فعال","Checking unready":"در حال تست (آماده نیست)","Never checked":"تست نشده","Checks per minute":"تست در دقیقه","First checks per minute":"تست اولیه در دقیقه","Inconclusive":"نامشخص","inconclusive":"نامشخص","expired":"منقضی","Configured workers":"کارگرهای تنظیم‌شده","Running service tests":"تست سرویس در حال اجرا","Xray required":"نیازمند Xray","Xray unavailable":"Xray در دسترس نیست","Health check reasons":"علت‌های عدم آمادگی","Proxy server DNS lookup failed":"DNS سرور پراکسی ناموفق بود","Probe DNS lookup failed":"DNS مقصد تست ناموفق بود","Outbound capacity exhausted":"ظرفیت موتور پر است"});

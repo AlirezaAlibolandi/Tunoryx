@@ -47,7 +47,7 @@ func (r *ImportReport) reject(position int, format, protocol, reason string) {
 
 func importProtocol(s string) string {
 	switch strings.ToLower(s) {
-	case "http", "https", "socks", "socks5", "ss", "shadowsocks", "vless", "vmess", "trojan", "hysteria", "hysteria2", "tuic":
+	case "http", "https", "socks", "socks5", "ss", "shadowsocks", "vless", "vmess", "trojan", "hysteria", "hysteria2", "hy2", "tuic":
 		return strings.ToLower(s)
 	default:
 		return "unknown"
@@ -56,6 +56,7 @@ func importProtocol(s string) string {
 
 func importCandidates(text string) ([]feed.Node, ImportReport, error) {
 	var report ImportReport
+	text = strings.TrimPrefix(strings.TrimSpace(text), "\ufeff")
 	if !strings.Contains(text, "://") {
 		if decoded, ok := feed.Decode(strings.Join(strings.Fields(text), "")); ok {
 			text = decoded
@@ -99,7 +100,7 @@ func importCandidates(text string) ([]feed.Node, ImportReport, error) {
 	} else {
 		for index, line := range strings.Split(text, "\n") {
 			line = strings.TrimSpace(line)
-			if line == "" || strings.HasPrefix(line, "#") {
+			if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, "//") {
 				continue
 			}
 			report.Received++

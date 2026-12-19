@@ -13,7 +13,7 @@ import (
 	"tunoryx/internal/timebucket"
 )
 
-var trafficCategories = []string{"client_proxy", "client_direct", "health_check", "revalidation", "speed_test", "geoip_check", "calibration", "subscription_fetch", "diagnostics"}
+var trafficCategories = []string{"client_proxy", "client_direct", "health_check", "service_benchmark", "revalidation", "speed_test", "geoip_check", "calibration", "subscription_fetch", "diagnostics"}
 
 type TrafficBytes struct {
 	Downloaded int64 `json:"downloaded"`
@@ -111,7 +111,7 @@ func (l *TrafficLedger) todayTests(now time.Time) (int64, bool) {
 	day := timebucket.DayStart(now)
 	var total int64
 	estimated := false
-	for _, category := range []string{"health_check", "revalidation", "speed_test", "geoip_check", "calibration"} {
+	for _, category := range []string{"health_check", "service_benchmark", "revalidation", "speed_test", "geoip_check", "calibration"} {
 		v, approx := l.series(category).Sum(day, timebucket.ShiftDay(day, 1))
 		total += v.Downloaded + v.Uploaded
 		estimated = estimated || approx
@@ -144,7 +144,7 @@ func (l *TrafficLedger) add(now time.Time, category string, down, up int64) {
 }
 func testBytes(m TrafficBreakdown) int64 {
 	var total int64
-	for _, k := range []string{"health_check", "revalidation", "speed_test", "geoip_check", "calibration"} {
+	for _, k := range []string{"health_check", "service_benchmark", "revalidation", "speed_test", "geoip_check", "calibration"} {
 		total += m[k].total()
 	}
 	return total

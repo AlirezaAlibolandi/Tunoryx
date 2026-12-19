@@ -67,6 +67,14 @@ func (n Node) OutboundOptions(server string) (any, error) {
 			tr["service_name"] = n.Service
 		} else {
 			tr["path"] = n.Path
+			if n.Transport == "ws" {
+				if n.EarlyData > 0 {
+					tr["max_early_data"] = n.EarlyData
+				}
+				if n.EarlyDataHeader != "" {
+					tr["early_data_header_name"] = n.EarlyDataHeader
+				}
+			}
 			if n.Header != "" {
 				if n.Transport == "ws" {
 					tr["headers"] = map[string]string{"Host": n.Header}

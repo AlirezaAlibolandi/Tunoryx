@@ -80,6 +80,7 @@ func newSources(dir string, seeds []string, p *gateway.Pool) (*sources, error) {
 		}
 	}
 	m.restoreMetadata()
+	m.syncAvailabilityLocked()
 	return m, nil
 }
 func (m *sources) add(s string) bool {

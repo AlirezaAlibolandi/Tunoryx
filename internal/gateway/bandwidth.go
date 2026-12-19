@@ -94,7 +94,7 @@ func (p *Pool) SampleSpeeds(ctx context.Context, endpoint string) {
 		p.mu.Lock()
 		id := ""
 		var chosen *entry
-		if p.healthLocked().AutoSpeed && len(p.busy) == 0 && len(p.connections) == 0 && p.speed >= 128*1024 && p.checking < p.capacity() && !p.speedTesting {
+		if p.healthLocked().AutoSpeed && len(p.busy) == 0 && len(p.connections) == 0 && p.speed >= 128*1024 && p.checking+p.serviceChecking < p.capacity() && !p.speedTesting {
 			now := time.Now()
 			for key, n := range p.nodes {
 				if !p.freshLocked(n) || p.claims[n.ip] != "" || now.Sub(n.speedAt) < 30*time.Minute {

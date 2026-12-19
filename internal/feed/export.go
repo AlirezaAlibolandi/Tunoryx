@@ -125,6 +125,10 @@ func ShareLink(n Node) (string, bool) {
 			for k, v := range map[string]string{"pcs": n.CertPin, "authority": n.Authority, "fp": n.Fingerprint, "pbk": n.PublicKey, "sid": n.ShortID, "sni": n.SNI, "path": n.Path, "host": n.Header, "serviceName": n.Service, "flow": n.Flow, "mode": n.Mode, "spx": n.SpiderX, "alpn": n.ALPN, "fm": n.Mask, "extra": n.Extra, "packetEncoding": n.PacketEncoding} {
 				put(k, v)
 			}
+			if n.EarlyData > 0 {
+				q.Set("ed", strconv.FormatUint(uint64(n.EarlyData), 10))
+			}
+			put("eh", n.EarlyDataHeader)
 			if n.Insecure {
 				q.Set("allowInsecure", "1")
 			}

@@ -104,6 +104,7 @@ func (m *sources) syncAvailabilityLocked() {
 		return
 	}
 	disabled := map[string]bool{}
+	subscribed := map[string]bool{}
 	for id := range m.managed {
 		disabled[id] = true
 	}
@@ -111,10 +112,11 @@ func (m *sources) syncAvailabilityLocked() {
 		if !s.Disabled {
 			for _, id := range s.ids {
 				delete(disabled, id)
+				subscribed[id] = true
 			}
 		}
 	}
-	m.pool.SetSourceDisabled(disabled)
+	m.pool.SetSubscriptionAvailability(disabled, subscribed)
 }
 func (m *sources) importManual(text string) (gateway.ImportReport, error) {
 	m.mu.Lock()

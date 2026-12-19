@@ -87,7 +87,7 @@ func Native(raw json.RawMessage) (Node, error) {
 			}
 			var typ string
 			json.Unmarshal(opts["type"], &typ)
-			fields := map[string]string{"ws": "path headers", "grpc": "service_name", "httpupgrade": "host path headers", "http": "host path method headers", "quic": ""}
+			fields := map[string]string{"ws": "path headers max_early_data early_data_header_name", "grpc": "service_name", "httpupgrade": "host path headers", "http": "host path method headers", "quic": ""}
 			keys, ok := fields[typ]
 			if !ok {
 				return n, errors.New("Unsupported transport")

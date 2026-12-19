@@ -83,6 +83,8 @@ func (p *Pool) selectConnectionLocked(ctx context.Context, id, target string, ex
 	var bestPreferred bool
 	var bestPinnedNode bool
 	var bestCooling bool
+	var bestReady bool
+	serviceEnabled := p.serviceEnabledLocked(auto.Family)
 	regions := PreferredRegions(policy.PersonalRoute)
 	policy.preferredRegions = regions
 	bestRank := 0
@@ -98,12 +100,23 @@ func (p *Pool) selectConnectionLocked(ctx context.Context, id, target string, ex
 		if excluded[n] || ((mode == RoutingUnique || id != "") && !n.restoredUntil.IsZero()) || !p.freshLocked(n) || !policy.eligible(n, nodeID) || p.claims[n.ip] != id || p.exclusive[n.ip] || p.ipUses[n.ip] >= policy.MaxPerIP || ((mode == RoutingUnique || id != "") && p.busy[n.ip]) || (p.busy[n.ip] && p.ipUses[n.ip] == 0) || n.targetBlocked(target, now) || (policy.ReuseSeconds > 0 && p.ipUses[n.ip] == 0 && now.Sub(p.ipHistory[n.ip].released) < time.Duration(policy.ReuseSeconds)*time.Second) {
 			continue
 		}
+		sample, ready := serviceResult{}, false
+		if serviceEnabled {
+			sample, ready = p.serviceReadyLocked(n, auto.Family, now)
+		}
+		if serviceEnabled && p.serviceSettings.Strict && !ready {
+			continue
+		}
 		preferred := mode == RoutingSticky && key != "" && sticky.until.After(now) && sticky.ip == n.ip
 		score := policy.cost(n, now, p.ipUses[n.ip])
 		switch mode {
 		case RoutingIntelligent:
 			if auto.Family != "" {
 				score = p.intelligentCostLocked(auto, policy, n, now, nodeID)
+				if ready {
+					delay := float64(sample.LatencyMS)
+					score += .25 * delay / (delay + 1000)
+				}
 			}
 		case RoutingBalanced, RoutingSticky:
 			score *= 1 + float64(p.ipUses[n.ip])*0.35
@@ -132,7 +145,8 @@ func (p *Pool) selectConnectionLocked(ctx context.Context, id, target string, ex
 		}
 		cooling := auto.Family != "" && now.Before(p.autoDestinations[destinationKey{Node: nodeID, Target: auto.destination, IP: n.ip}].RetryAfter)
 		pinnedNode := pin != nil && nodeID == pin.Node
-		if best == nil || (!cooling && bestCooling) || (cooling == bestCooling && (rank < bestRank || (rank == bestRank && ((pinnedNode && !bestPinnedNode) || (pinnedNode == bestPinnedNode && ((preferred && !bestPreferred) || (preferred == bestPreferred && score < bestScore))))))) {
+		if best == nil || (ready && !bestReady) || (ready == bestReady && ((!cooling && bestCooling) || (cooling == bestCooling && (rank < bestRank || (rank == bestRank && ((pinnedNode && !bestPinnedNode) || (pinnedNode == bestPinnedNode && ((preferred && !bestPreferred) || (preferred == bestPreferred && score < bestScore))))))))) {
+			bestReady = ready
 			bestCooling = cooling
 			bestPinnedNode = pinnedNode
 			best, bestScore, bestPreferred, bestRank = n, score, preferred, rank

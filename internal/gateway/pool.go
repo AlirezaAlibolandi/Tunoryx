@@ -5,15 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"io"
 	"net"
-	"net/http"
 	"net/netip"
 	"runtime"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 	"tunoryx/internal/engine/singbox"
 	"tunoryx/internal/feed"
@@ -21,7 +17,14 @@ import (
 )
 
 type entry struct {
+	subscription                                   bool
+	serviceRunning                                 string
+	serviceQueued                                  map[string]bool
+	serviceResults                                 map[string]serviceResult
 	lastCheckReason                                string
+	lastCheckAt                                    time.Time
+	inconclusive                                   bool
+	refreshChecking                                bool
 	sourceDisabled                                 bool
 	autoRates                                      map[string]autoRate
 	country                                        exitCountry
@@ -50,6 +53,14 @@ type outboundDialer interface {
 }
 
 type Pool struct {
+	serviceSettings                                                    ServicePoolSettings
+	serviceEpoch                                                       uint64
+	serviceChecking                                                    int
+	serviceTurn                                                        bool
+	refreshChecking                                                    int
+	refreshTurn                                                        bool
+	completedChecks                                                    uint64
+	checkBuckets                                                       [60]checkBucket
 	accounting                                                         *TrafficLedger
 	autoPins                                                           map[string]*autoPin
 	autoDestinations                                                   map[destinationKey]destinationEvidence
@@ -91,20 +102,27 @@ type Pool struct {
 	dialFailures, earlyFailures, noExit, dnsFailures, capacityFailures uint64
 }
 type Stats struct {
-	Restored                                                            int
-	ProtectedPins, ServiceObservations                                  int
-	ProtectedBlocked                                                    uint64
-	RoutingMode                                                         string
-	DialFailures, EarlyFailures, NoExit, DNSFailures, CapacityFailures  uint64
-	SpeedBytesPerSecond, DownloadRate, UploadRate, Downloaded, Uploaded int64
-	Available, Reserved, Connected                                      int
-	HeapBytes                                                           uint64
-	Goroutines                                                          int
-	Nodes, Healthy, Unique, Active, Checking, Workers, Unsupported      int
+	ServiceChecking                                                                                int
+	Pending, Failed, Disabled, Expired, Inconclusive, CheckingUnready, ActiveConfigs, NeverChecked int
+	ChecksLastMinute, FirstChecksLastMinute                                                        int
+	CompletedChecks                                                                                uint64
+	XrayRequired, XrayUnavailable                                                                  int
+	HealthReasons                                                                                  map[string]int
+	ConfiguredWorkers                                                                              int
+	Restored                                                                                       int
+	ProtectedPins, ServiceObservations                                                             int
+	ProtectedBlocked                                                                               uint64
+	RoutingMode                                                                                    string
+	DialFailures, EarlyFailures, NoExit, DNSFailures, CapacityFailures                             uint64
+	SpeedBytesPerSecond, DownloadRate, UploadRate, Downloaded, Uploaded                            int64
+	Available, Reserved, Connected                                                                 int
+	HeapBytes                                                                                      uint64
+	Goroutines                                                                                     int
+	Nodes, Healthy, Unique, Active, Checking, Workers, Unsupported                                 int
 }
 
 func New(ctx context.Context, db *storage.DB, probe string, maximum int) (*Pool, error) {
-	p := &Pool{importIDs: map[string]string{}, resolveHost: newDNSCache(resolve).lookup, db: db, engine: singbox.New(ctx), nodes: map[string]*entry{}, busy: map[netip.Addr]bool{}, limit: min(4, maximum), maximum: maximum, probe: probe}
+	p := &Pool{importIDs: map[string]string{}, resolveHost: newDNSCache(resolve).lookup, db: db, engine: singbox.New(ctx), nodes: map[string]*entry{}, busy: map[netip.Addr]bool{}, limit: maximum, maximum: maximum, probe: probe}
 	rows, e := db.Load()
 	if e != nil {
 		return nil, e
@@ -201,8 +219,18 @@ func (p *Pool) dialResolved(ctx context.Context, n feed.Node, target string) (ne
 func (p *Pool) Stats() Stats {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	s := Stats{Nodes: len(p.nodes), Active: len(p.busy), SpeedBytesPerSecond: p.speed, Workers: p.capacity(), Checking: p.checking, Unsupported: p.Rejected}
+	s := Stats{Nodes: len(p.nodes), Active: len(p.busy), SpeedBytesPerSecond: p.speed, Workers: p.capacity(), Checking: p.checking, ServiceChecking: p.serviceChecking, Unsupported: p.Rejected}
 	s.RoutingMode = p.modeLocked()
+	s.ConfiguredWorkers = p.resourceLocked().Workers
+	s.HealthReasons = map[string]int{}
+	s.CompletedChecks = p.completedChecks
+	now := time.Now()
+	for _, bucket := range p.checkBuckets {
+		if now.Unix()-bucket.second < 60 && now.Unix() >= bucket.second {
+			s.ChecksLastMinute += bucket.total
+			s.FirstChecksLastMinute += bucket.first
+		}
+	}
 	s.ProtectedBlocked = p.protectedBlocked
 	s.ServiceObservations = len(p.autoEvidence)
 	for _, pin := range p.autoPins {
@@ -218,6 +246,35 @@ func (p *Pool) Stats() Stats {
 	ips := map[netip.Addr]bool{}
 	eligible := map[netip.Addr]bool{}
 	for _, n := range p.nodes {
+		if !n.sourceDisabled {
+			s.ActiveConfigs++
+			if n.node.Engine() == feed.EngineXray {
+				s.XrayRequired++
+			}
+			if n.lastCheckReason == "Xray executable unavailable" {
+				s.XrayUnavailable++
+			}
+			if n.lastCheckReason != "" && !p.freshLocked(n) {
+				s.HealthReasons[n.lastCheckReason]++
+			}
+			if n.lastCheckAt.IsZero() && n.checkSamples == 0 && n.failures == 0 && n.verified.IsZero() {
+				s.NeverChecked++
+			}
+		}
+		switch p.status(n) {
+		case "pending":
+			s.Pending++
+		case "failed":
+			s.Failed++
+		case "disabled":
+			s.Disabled++
+		case "expired":
+			s.Expired++
+		case "inconclusive":
+			s.Inconclusive++
+		case "checking":
+			s.CheckingUnready++
+		}
 		if p.freshLocked(n) {
 			s.Healthy++
 			if !n.restoredUntil.IsZero() {
@@ -444,72 +501,44 @@ func (p *Pool) check(ctx context.Context, n *entry) {
 	p.mu.Lock()
 	generation := n.generation
 	p.mu.Unlock()
-	t := time.Now()
-	var resourceFailure atomic.Bool
-	tr := &http.Transport{DisableKeepAlives: true, DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-		c, e := p.dial(ctx, n.node, addr)
-		if errors.Is(e, singbox.ErrOutboundCapacity) {
-			resourceFailure.Store(true)
-		}
-		return c, e
-	}}
-	defer tr.CloseIdleConnections()
-	cl := http.Client{Transport: tr, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	req, e := http.NewRequestWithContext(ctx, "GET", probe, nil)
-	var ip netip.Addr
-	reason := "Probe request failed"
-	inconclusive := false
-	if e == nil {
-		resp, err := cl.Do(req)
-		if err != nil {
-			var dnsErr *net.DNSError
-			switch {
-			case errors.Is(err, singbox.ErrXrayUnavailable):
-				reason = "Xray executable unavailable"
-				inconclusive = true
-			case errors.As(err, &dnsErr):
-				reason = "DNS lookup failed"
-			case errors.Is(err, context.DeadlineExceeded):
-				reason = "Health check timed out"
-			}
-		} else {
-			defer resp.Body.Close()
-			if resp.StatusCode != http.StatusOK {
-				reason = fmt.Sprintf("Probe HTTP %d", resp.StatusCode)
-				inconclusive = true
-			} else {
-				b, readErr := io.ReadAll(io.LimitReader(resp.Body, 128))
-				if readErr == nil {
-					ip, _ = netip.ParseAddr(strings.TrimSpace(string(b)))
-				}
-				if !public(ip) {
-					reason = "Probe returned no public IP"
-					inconclusive = true
-				}
-			}
-		}
-	}
-	newLatency := time.Since(t)
+	ip, reason, inconclusive, resourceFailure, newLatency := p.healthProbe(ctx, n.node, probe)
 	var country exitCountry
-	if public(ip) && !resourceFailure.Load() && ctx.Err() == nil {
+	if public(ip) && !resourceFailure && ctx.Err() == nil {
 		country = p.lookupExitCountry(ctx, n.node, ip)
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.checking--
+	if n.refreshChecking {
+		p.refreshChecking--
+		n.refreshChecking = false
+	}
 	n.checking = false
 	defer p.enqueueLocked(n)
 	if n.generation != generation {
 		n.next = time.Time{}
 		return
 	}
-	if resourceFailure.Load() || errors.Is(ctx.Err(), context.Canceled) {
-		n.next = time.Now().Add(10 * time.Second)
+	if errors.Is(ctx.Err(), context.Canceled) {
+		n.next = time.Now()
 		return
 	}
+	now := time.Now()
+	first := n.lastCheckAt.IsZero() && n.checkSamples == 0 && n.failures == 0 && n.verified.IsZero()
+	p.recordCheckLocked(now, first)
+	n.lastCheckAt = now
 	n.lastCheckReason = reason
-	if inconclusive {
-		n.next = time.Now().Add(time.Minute)
+	n.inconclusive = inconclusive || resourceFailure
+	p.checkpointDirty = true
+	if n.inconclusive {
+		delay := time.Minute
+		if resourceFailure {
+			delay = 15 * time.Second
+		}
+		if reason == "Xray executable unavailable" {
+			delay = 5 * time.Minute
+		}
+		n.next = now.Add(delay)
 		return
 	}
 	p.checkpointDirty = true
@@ -557,7 +586,7 @@ func (p *Pool) check(ctx context.Context, n *entry) {
 	}
 }
 func (p *Pool) Run(ctx context.Context) {
-	ticker := time.NewTicker(time.Second)
+	ticker := time.NewTicker(250 * time.Millisecond)
 	defer ticker.Stop()
 	var wg sync.WaitGroup
 	defer p.checkpointHealth()
@@ -572,16 +601,39 @@ func (p *Pool) Run(ctx context.Context) {
 			p.checkpointHealth()
 		case <-ticker.C:
 			p.mu.Lock()
-			p.sampleLocked(time.Now())
-			p.pruneIPHistoryLocked(time.Now())
-			p.pruneAutoLocked(time.Now())
+			now := time.Now()
+			if now.Sub(p.lastSample) >= time.Second {
+				p.sampleLocked(now)
+				p.pruneIPHistoryLocked(now)
+				p.pruneAutoLocked(now)
+			}
 			limit := p.capacity()
 			if p.speedTesting {
 				limit = max(0, limit-1)
 			}
-			for p.checking < limit && len(p.queue) > 0 && !p.queue[0].next.After(time.Now()) {
-				n := heap.Pop(&p.queue).(*entry)
+			p.serviceTurn = !p.serviceTurn
+			healthDue := len(p.queue) > 0 && !p.queue[0].next.After(now)
+			serviceLimit := min(serviceWorkers, limit)
+			if healthDue && limit > 1 {
+				serviceLimit = min(serviceLimit, max(1, limit/4))
+			}
+			if !healthDue || limit > 1 || p.serviceTurn {
+				for p.checking+p.serviceChecking < limit && p.serviceChecking < serviceLimit {
+					job, ok := p.nextServiceJobLocked(now)
+					if !ok {
+						break
+					}
+					wg.Add(1)
+					go func() { defer wg.Done(); p.runServiceJob(ctx, job) }()
+				}
+			}
+			for p.checking+p.serviceChecking < limit && len(p.queue) > 0 && !p.queue[0].next.After(time.Now()) {
+				n := p.popHealthLocked(now, limit)
 				n.checking = true
+				if n.ip.IsValid() && n.failures == 0 {
+					n.refreshChecking = true
+					p.refreshChecking++
+				}
 				p.checking++
 				wg.Add(1)
 				go func() { defer wg.Done(); p.check(ctx, n) }()
@@ -596,7 +648,7 @@ func (p *Pool) capacity() int {
 	if r.Paused || p.accounting.budgetReached(r.DailyTestMiB) {
 		return 0
 	}
-	v := min(p.limit, 2*runtime.GOMAXPROCS(0))
+	v := min(p.maximum, max(4, 8*runtime.GOMAXPROCS(0)))
 	switch r.Mode {
 	case "eco":
 		v = min(v, 4)
@@ -608,7 +660,7 @@ func (p *Pool) capacity() int {
 		}
 	}
 	if r.CPUPercent > 0 && r.CPUPercent < 100 {
-		v = min(v, max(1, 2*runtime.GOMAXPROCS(0)*r.CPUPercent/100))
+		v = min(v, max(1, 8*runtime.GOMAXPROCS(0)*r.CPUPercent/100))
 	}
 	speed := p.speed
 	if r.CapacityMbps > 0 {
